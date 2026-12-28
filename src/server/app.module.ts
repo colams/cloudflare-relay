@@ -1,7 +1,7 @@
 import { DynamicModule, Module } from '@nestjs/common';
 
-import { RELAY_CONFIG } from './config.js';
-import type { RelayConfig } from './config.js';
+import { RELAY_CONFIG } from '../shared/config.js';
+import type { RelayConfig } from '../shared/config.js';
 import { HealthController } from './health.controller.js';
 import { RelayService } from './relay.service.js';
 import { TunnelController } from './tunnel.controller.js';

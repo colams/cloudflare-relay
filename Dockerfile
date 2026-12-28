@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-COPY tsconfig.json tsconfig.build.json nest-cli.json ./
+COPY tsconfig.json tsconfig.server.json tsconfig.worker.json tsconfig.build.json nest-cli.json ./
 COPY src ./src
 RUN npm run build
 

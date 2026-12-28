@@ -1,8 +1,10 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "rootDir": "./src",
-    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
+    "composite": false,
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo",
+    "types": ["node"]
   },
   "include": [
     "src"
@@ -12,6 +14,7 @@
     "test",
     "dist",
     "src/worker",
+    "src/worker.ts",
     "**/*.spec.ts"
   ]
 }

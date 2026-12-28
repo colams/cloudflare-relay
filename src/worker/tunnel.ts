@@ -1,10 +1,10 @@
 import { isIP } from 'node:net';
 
-import { LIMITS } from '../config.js';
-import type { RelayConfig, RelayLimits } from '../config.js';
-import { canonicalizeHost, isHostAllowed } from '../host-policy.js';
-import { isPublicAddress } from '../ip.js';
-import type { AppLogger, LogFields, LogLevel } from '../logger.js';
+import { LIMITS } from '../shared/config.js';
+import type { RelayConfig, RelayLimits } from '../shared/config.js';
+import { canonicalizeHost, isHostAllowed } from '../shared/host-policy.js';
+import { isPublicAddress } from '../shared/ip.js';
+import type { AppLogger, LogFields, LogLevel } from '../shared/logger.js';
 import {
   STREAM_HEADER_BYTES,
   decodeDataFrame,

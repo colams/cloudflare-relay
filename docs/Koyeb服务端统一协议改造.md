@@ -1,14 +1,14 @@
 # Koyeb / NestJS 服务端：统一多路复用协议改造文档
 
-> 目标：让 `src/tunnel-hub.ts` 的 NestJS 版与已实现的 Workers 版使用**同一套**统一多路复用隧道协议（不再区分 v1 / v2）。  
+> 目标：让 `src/server/tunnel-hub.ts` 的 NestJS 版与已实现的 Workers 版使用**同一套**统一多路复用隧道协议（不再区分 v1 / v2）。  
 > 协议定义：先读 [统一多路复用隧道协议.md](统一多路复用隧道协议.md)。  
 > 更新：2026-12-28
 
 ## 0. 范围与前置条件
 
-- 只改 Node / `ws` 的隧道状态机：[src/tunnel-hub.ts](../src/tunnel-hub.ts) 的 `handleConnection(ws)` 及其辅助函数。
-- 不改：`handleUpgrade` 的鉴权、`/tunnel` 的 426 行为、HTTP 路由、`RELAY_MAX_CONNS`（它数的是 WebSocket 连接数）、`src/tunnel-hub.ts` 里的 `lookup`/`connectTcp`/`withTimeout`、`src/config.ts` 里已有的 host/port/limits 校验。
-- `src/config.ts` 已加入 `maxStreamsPerConnection`（默认 64）；直接复用 `limits.maxStreamsPerConnection`。
+- 只改 Node / `ws` 的隧道状态机：[src/server/tunnel-hub.ts](../src/server/tunnel-hub.ts) 的 `handleConnection(ws)` 及其辅助函数。
+- 不改：`handleUpgrade` 的鉴权、`/tunnel` 的 426 行为、HTTP 路由、`RELAY_MAX_CONNS`（它数的是 WebSocket 连接数）、`src/server/tunnel-hub.ts` 里的 `lookup`/`connectTcp`/`withTimeout`、`src/shared/config.ts` 里已有的 host/port/limits 校验。
+- `src/shared/config.ts` 已加入 `maxStreamsPerConnection`（默认 64）；直接复用 `limits.maxStreamsPerConnection`。
 - 这项改造是**破坏性协议切换**：旧客户端的 `{"type":"connect"}` 会收到连接级 `INVALID_MESSAGE`（1002）并被关闭。没有旧格式兼容分支。需要客户端按客户端改造文档同步切换。
 - 改完后必须运行：`npm run typecheck`、`npm test`。现有 `test/tunnel-hub.spec.ts` 是旧单流协议，需要按第 6 节一起改。
 
@@ -192,4 +192,4 @@ function closeConnectionWithError(code: string, message: string, closeCode: numb
 
 - 协议切换是 breaking change，代码回退必须与客户端回退同步。
 - 没有旧格式兼容分支是刻意选择，不要为了灰度再加回两套状态机。
-- 回退方式：回滚 `src/tunnel-hub.ts` 到改造前 commit（客户端也一起回滚）。
+- 回退方式：回滚 `src/server/tunnel-hub.ts` 到改造前 commit（客户端也一起回滚）。

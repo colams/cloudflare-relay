@@ -9,7 +9,7 @@ const configs = await import(scriptPath);
 
 const base = {
   name: 'colams',
-  main: 'src/worker/index.ts',
+  main: 'src/worker.ts',
   compatibility_date: '2026-12-23',
   observability: { enabled: true },
   vars: { RELAY_ALLOWED_HOSTS: 'migoo.ai', RELAY_REGION_ROUTES: 'should-be-stripped' },
@@ -38,7 +38,7 @@ describe('buildWorkerConfigs', () => {
       sg: 'RELAY_REGION_SG',
     });
     expect(built.gatewayConfig.vars.RELAY_ALLOWED_HOSTS).toBe('migoo.ai');
-    expect(built.gatewayConfig.main).toBe(resolve('src/worker/index.ts'));
+    expect(built.gatewayConfig.main).toBe(resolve('src/worker.ts'));
   });
 
   test('区域 Worker 带对应 placement、禁用公开入口、不继承区域路由键', () => {

@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { isColamsExemptPath } from './path-policy.js';
+import { isColamsExemptPath } from '../shared/path-policy.js';
 
 export const COLAMS_HEADER = 'x-relay-colams';
 

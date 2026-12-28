@@ -58,7 +58,7 @@ Content-Type: application/json
 
 - Workers 版中继的 `connect` 走 `cloudflare:sockets.connect()`（见 `src/worker/tcp.ts`）。它不能连接 Cloudflare 自己的 IP 段；目标若在 Cloudflare 后面，就要另做 HTTP 反向代理方案。
 - 截至记录时，`us.migoo.ai` 的 DNS 是 `us.migoo.ai → us.dr-wan.migoo.ai → … → 147.136.133.194`，不是 Cloudflare IP 段；`cloudflare:sockets` 的路径可用。DNS 可能变，实施前用 `dig +short us.migoo.ai` 复查；**按域名做白名单，不要硬编码 IP**。
-- 若把 `RELAY_ALLOWED_HOSTS` 设成白名单，加入 `migoo.ai` 即可覆盖 `migoo.ai`、`us.migoo.ai`、`sg.migoo.ai`、`cache-media-us.migoo.ai` 等子域（`src/host-policy.ts` 的后缀匹配包含子域）。
+- 若把 `RELAY_ALLOWED_HOSTS` 设成白名单，加入 `migoo.ai` 即可覆盖 `migoo.ai`、`us.migoo.ai`、`sg.migoo.ai`、`cache-media-us.migoo.ai` 等子域（`src/shared/host-policy.ts` 的后缀匹配包含子域）。
 
 ## 2. Cloudflare 侧的限制与 Placement Hints
 
@@ -121,7 +121,7 @@ Content-Type: application/json
    {
      "$schema": "node_modules/wrangler/config-schema.json",
      "name": "cloudflare-relay-us",
-     "main": "src/worker/index.ts",
+      "main": "src/worker.ts",
      "compatibility_date": "2026-12-23",
      "observability": { "enabled": true },
      "placement": { "region": "aws:us-east-1" }
@@ -210,7 +210,7 @@ curl -sS -X POST -H "X-Relay-Colams: $RELAY_COLAMS" \
 
 - Cloudflare Workers Placement：<https://developers.cloudflare.com/workers/configuration/placement/>
 - Cloudflare Pages Smart Placement（为什么 Pages 不行）：<https://developers.cloudflare.com/pages/functions/smart-placement/>
-- 本仓库 Workers 版入口：`src/worker/index.ts`，路由 `src/worker/app.ts`，TCP `src/worker/tcp.ts`，配置 `wrangler.jsonc`；Pages 版：`src/pages/index.ts`、`scripts/build-pages.mjs`
+- 本仓库 Workers 版入口：`src/worker.ts`，路由 `src/worker/app.ts`，TCP `src/worker/tcp.ts`，配置 `wrangler.jsonc`；Pages 版：`src/pages/index.ts`、`scripts/build-pages.mjs`
 - `origin/feat/cloudflare-workers`（`d7316f6`）：现有 Workers 版基线；本分支 `feat/cloudflare-pages` 是 Pages Advanced mode
 
 ---

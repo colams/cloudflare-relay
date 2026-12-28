@@ -1,4 +1,4 @@
-import type { RelayConfig } from '../config.js';
+import type { RelayConfig } from '../shared/config.js';
 
 /** Workers 版保留最小可读的 OpenAPI 文档；不再依赖 Nest/Swagger UI/Knife4j。 */
 export function openApiDocument(config: RelayConfig): Record<string, unknown> {

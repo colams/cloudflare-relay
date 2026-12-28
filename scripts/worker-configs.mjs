@@ -72,7 +72,7 @@ export function buildWorkerConfigs(baseConfig, settings, { rootDir = ROOT_DIR, o
   const param = settings.param;
   if (typeof param !== 'string' || !PARAM_NAME_RE.test(param)) fail('param 必须是合法的查询参数名');
 
-  const mainAbs = resolve(rootDir, baseConfig.main ?? 'src/worker/index.ts');
+  const mainAbs = resolve(rootDir, baseConfig.main ?? 'src/worker.ts');
   const schemaAbs = join(rootDir, 'node_modules/wrangler/config-schema.json');
 
   const baseVars = isPlainObject(baseConfig.vars) ? { ...baseConfig.vars } : {};

@@ -1,4 +1,4 @@
-import type { AppLogger } from '../src/logger.js';
+import type { AppLogger } from '../src/shared/logger.js';
 import type { RelaySocket } from '../src/worker/tunnel.js';
 
 export type SentFrame = { text: string } | { bytes: Uint8Array };

@@ -1,4 +1,4 @@
-import type { AppLogger, LogFields, LogLevel } from '../logger.js';
+import type { AppLogger, LogFields, LogLevel } from '../shared/logger.js';
 
 const ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 

@@ -23,5 +23,13 @@
       "node"
     ]
   },
-  "exclude": ["node_modules", "dist", "src/worker"]
+  "files": [],
+  "references": [
+    {
+      "path": "./tsconfig.server.json"
+    },
+    {
+      "path": "./tsconfig.worker.json"
+    }
+  ]
 }

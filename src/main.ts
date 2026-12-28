@@ -1,12 +1,12 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 
-import { AppModule } from './app.module.js';
-import { installColamsGate } from './colams-gate.js';
-import { loadConfig } from './config.js';
-import type { RelayConfig } from './config.js';
-import { setupDocumentation } from './docs.js';
-import { createLogger } from './logger.js';
+import { AppModule } from './server/app.module.js';
+import { installColamsGate } from './server/colams-gate.js';
+import { setupDocumentation } from './server/docs.js';
+import { loadConfig } from './shared/config.js';
+import type { RelayConfig } from './shared/config.js';
+import { createLogger } from './shared/logger.js';
 
 let config: RelayConfig;
 try {

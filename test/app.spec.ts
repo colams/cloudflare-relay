@@ -5,10 +5,10 @@ import type { INestApplication } from '@nestjs/common';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 
-import { AppModule } from '../src/app.module.js';
-import { installColamsGate } from '../src/colams-gate.js';
-import type { RelayConfig } from '../src/config.js';
-import { setupDocumentation } from '../src/docs.js';
+import { AppModule } from '../src/server/app.module.js';
+import { installColamsGate } from '../src/server/colams-gate.js';
+import { setupDocumentation } from '../src/server/docs.js';
+import type { RelayConfig } from '../src/shared/config.js';
 
 const config: RelayConfig = {
   port: 0,

@@ -3,10 +3,10 @@ import type { Duplex } from 'node:stream';
 import { Inject, Injectable, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 
-import { RELAY_CONFIG } from './config.js';
-import type { RelayConfig } from './config.js';
-import { createLogger } from './logger.js';
-import type { AppLogger } from './logger.js';
+import { RELAY_CONFIG } from '../shared/config.js';
+import type { RelayConfig } from '../shared/config.js';
+import { createLogger } from '../shared/logger.js';
+import type { AppLogger } from '../shared/logger.js';
 import { createTunnelHub } from './tunnel-hub.js';
 import type { TunnelHub } from './tunnel-hub.js';
 

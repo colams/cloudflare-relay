@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 
-import { loadConfig, parsePortList, LIMITS } from '../src/config.js';
+import { loadConfig, parsePortList, LIMITS } from '../src/shared/config.js';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
 

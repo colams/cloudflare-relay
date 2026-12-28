@@ -4,19 +4,30 @@
 
 本仓库有两个实现：
 
-- **Cloudflare Workers 版**：`src/worker/` 已使用统一多路复用隧道协议，见下方「Cloudflare Workers 版」。
-- **NestJS / Node.js 版**：`src/main.ts` 等，见「NestJS 版：技术栈与目录」「NestJS 版：本地运行」「NestJS 版：部署到 Koyeb」。它仍需按 [docs/Koyeb服务端统一协议改造.md](docs/Koyeb服务端统一协议改造.md) 改造后才能使用新协议。
+- **Cloudflare Workers 版**：入口 `src/worker.ts`，实现位于 `src/worker/`，已使用统一多路复用隧道协议，见下方「Cloudflare Workers 版」。
+- **NestJS / Node.js 版**：入口 `src/main.ts`，实现位于 `src/server/`，见「NestJS 版：技术栈与目录」「NestJS 版：本地运行」「NestJS 版：部署到 Koyeb」。它仍需按 [docs/Koyeb服务端统一协议改造.md](docs/Koyeb服务端统一协议改造.md) 改造后才能使用新协议。
 
 客户端若不按 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md) 改造，将无法与统一多路复用协议的 Workers 服务端互通。
 
+## 目录结构
+
+~~~text
+src/
+  main.ts      NestJS / Node.js 入口
+  worker.ts    Cloudflare Workers 入口
+  server/      NestJS 版实现（模块、控制器、服务、Swagger、隧道 Hub）
+  worker/      Workers 版实现（fetch 路由、多路复用状态机、帧编解码、TCP/DNS 适配）
+  shared/      两套运行时共用（配置、日志、主机/端口/路径策略、公网 IP 判断）
+~~~
+
 ## Cloudflare Workers 版
 
-Worker 入口是 `src/worker/index.ts`：`fetch` 直接接受 WebSocket Upgrade（`WebSocketPair`），用
+Worker 入口是 `src/worker.ts`：`fetch` 直接接受 WebSocket Upgrade（`WebSocketPair`），用
 `cloudflare:sockets.connect()` 连接经过 DNS 校验的 IP，把 WebSocket 二进制帧还原为原始 TCP 字节。
 不依赖 NestJS，也不需要 `ws` 或 `node:http` 的 `upgrade` 事件。
 
 ~~~text
-src/worker/index.ts      Worker 入口：接上 cloudflare:sockets / node:dns 适配器
+src/worker.ts            Worker 入口：接上 cloudflare:sockets / node:dns 适配器
 src/worker/app.ts        fetch 路由、X-Relay-Colams/Bearer 门禁、101 升级响应
 src/worker/tunnel.ts     统一多路复用状态机：多 stream、DNS 校验、流式转发
 src/worker/frames.ts     统一协议二进制帧编解码（4 字节大端 streamId + payload）
@@ -144,20 +155,22 @@ curl -sS -X POST -H "X-Relay-Colams: $RELAY_COLAMS" \
 
 ~~~text
 ./
-  src/main.ts                 读配置 → 创建 Nest → colams 门禁 → 文档 → 监听 0.0.0.0:$PORT
-  src/app.module.ts           DynamicModule：controllers + RELAY_CONFIG + RelayService
-  src/relay.service.ts        启动时把 TunnelHub.handleUpgrade 挂到 http.Server 的 'upgrade'
-  src/tunnel-hub.ts           升级鉴权、域名/端口校验、SSRF、隧道状态机
-  src/colams-gate.ts         X-Relay-Colams 全局门禁（HTTP middleware 与最前面的升级检查）
-  src/health.controller.ts    GET /healthz
-  src/tunnel.controller.ts    /tunnel 普通 HTTP → 426，并在 OpenAPI 中文档化
-  src/docs.ts                 DocumentBuilder + SwaggerModule + knife4jSetup
-  src/config.ts               环境变量解析、LIMITS 与参考域名清单
-  src/host-policy.ts          主机名规范化与后缀白名单
-  src/ip.ts                   公网 IP 判断（IPv4 + IPv6 + IPv4-mapped）
-  src/logger.ts               一行一条 JSON 日志
-  test/*.spec.ts              Vitest：5 个文件、42 项测试
-  Dockerfile                  多阶段构建
+  src/main.ts                       读配置 → 创建 Nest → colams 门禁 → 文档 → 监听 0.0.0.0:$PORT
+  src/server/app.module.ts          DynamicModule：controllers + RELAY_CONFIG + RelayService
+  src/server/relay.service.ts       启动时把 TunnelHub.handleUpgrade 挂到 http.Server 的 'upgrade'
+  src/server/tunnel-hub.ts          升级鉴权、域名/端口校验、SSRF、隧道状态机
+  src/server/colams-gate.ts         X-Relay-Colams 全局门禁（HTTP middleware 与最前面的升级检查）
+  src/server/health.controller.ts   GET /healthz
+  src/server/tunnel.controller.ts   /tunnel 普通 HTTP → 426，并在 OpenAPI 中文档化
+  src/server/docs.ts                DocumentBuilder + SwaggerModule + knife4jSetup
+  src/shared/config.ts              环境变量解析、LIMITS 与参考域名清单
+  src/shared/host-policy.ts         主机名规范化与后缀白名单
+  src/shared/ip.ts                  公网 IP 判断（IPv4 + IPv6 + IPv4-mapped）
+  src/shared/logger.ts              一行一条 JSON 日志
+  src/shared/path-policy.ts         colams 豁免路径（Node 与 Worker 共用）
+  src/worker.ts, src/worker/        Cloudflare Workers 版（见上方「Cloudflare Workers 版」）
+  test/*.spec.ts                    Vitest：Node + Workers 单测
+  Dockerfile                        多阶段构建
 ~~~
 
 ## NestJS 版：本地运行
@@ -177,7 +190,7 @@ curl -sS http://127.0.0.1:8000/api-json | jq '.info.title'
 
 ~~~bash
 npm test               # 97 项，10 个文件，不需要外网（Node + Workers）
-npm run typecheck      # tsconfig.json + tsconfig.worker.json
+npm run typecheck      # tsconfig.server.json + tsconfig.worker.json（根 tsconfig.json 用 project references 路由）
 ~~~
 
 测试注入假 DNS、本地 echo TCP server 和本地 WebSocket，不发出外网连接。覆盖：token/401、域名白名单与默认全放行、端口白名单、全部 DNS 结果的私网检查、带 URL 分隔符的 host、协议误用错误码、`X-Relay-Colams` 门禁与文档豁免、超时、最大并发、32 KiB 分帧、心跳，以及 Nest HTTP、Swagger UI、`/api-json`、Knife4j 的 e2e。
@@ -202,7 +215,7 @@ npm run typecheck      # tsconfig.json + tsconfig.worker.json
 
 > 桌面端注意：`desktop/src/main.ts` 只要 wsUrl 非空就认为 relay 已配置（是否走 Koyeb 由客户端自己决定）。`RELAY_TOKEN` 只有 relay 侧设置时才需要同步填到桌面界面；留空时请求不带 `Authorization`。桌面端只从环境变量读 `RELAY_COLAMS`（无界面字段），必须与 relay 一致。
 
-内置参考清单（`src/config.ts` 的 `DEFAULT_ALLOWED_HOSTS`，需要收紧时复制到 `RELAY_ALLOWED_HOSTS` 使用；**不设置该变量时默认允许所有合法域名，本清单不自动生效**）：
+内置参考清单（`src/shared/config.ts` 的 `DEFAULT_ALLOWED_HOSTS`，需要收紧时复制到 `RELAY_ALLOWED_HOSTS` 使用；**不设置该变量时默认允许所有合法域名，本清单不自动生效**）：
 
 ~~~text
 qq.com,gtimg.com,gtimg.cn,qlogo.cn,weixin.qq.com,weixin.com,wechat.com,qpic.cn,tencent.com,tencent-cloud.net,tencent-cloud.com,tencentcs.com,tencentcloudapi.com,myqcloud.com,qcloud.com,tencentmusic.com,tencentvideo.com,workbuddy.cn,workbuddy.ai,codebuddy.cn,codebuddy.ai
@@ -298,7 +311,7 @@ qq.com,gtimg.com,gtimg.cn,qlogo.cn,weixin.qq.com,weixin.com,wechat.com,qpic.cn,t
 
 > 排查 `PRIVATE_ADDRESS`：看 `private_address_rejected.addresses` 与 `blocked`，那是 relay 侧 DNS 实际返回的全部结果（含 family）。
 
-### 资源限制与行为（Workers 当前值，`src/config.ts` 的 `LIMITS`）
+### 资源限制与行为（Workers 当前值，`src/shared/config.ts` 的 `LIMITS`）
 
 | 项目 | 值 |
 | --- | --- |
@@ -314,7 +327,7 @@ SSRF 关键点：先对**所有** DNS 结果做 `isPublicAddress`；任一不通
 
 #### 待同步改造的实现
 
-- NestJS / Koyeb 版（`src/tunnel-hub.ts`）：见 [docs/Koyeb服务端统一协议改造.md](docs/Koyeb服务端统一协议改造.md)。改造前它仍是旧单流格式，不能与新协议互通。
+- NestJS / Koyeb 版（`src/server/tunnel-hub.ts`）：见 [docs/Koyeb服务端统一协议改造.md](docs/Koyeb服务端统一协议改造.md)。改造前它仍是旧单流格式，不能与新协议互通。
 - 客户端 / local-proxy：见 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md)。
 
 ## NestJS 版：部署到 Koyeb

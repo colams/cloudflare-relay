@@ -8,12 +8,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 
-import { createTunnelHub, isAuthorizedHeader, tokenMatches } from '../src/tunnel-hub.js';
-import type { ConnectTcpFn, LookupFn, LookupRecord } from '../src/tunnel-hub.js';
-import { createLogger } from '../src/logger.js';
-import type { AppLogger } from '../src/logger.js';
-import { LIMITS } from '../src/config.js';
-import type { RelayConfig, RelayLimits } from '../src/config.js';
+import { createTunnelHub, isAuthorizedHeader, tokenMatches } from '../src/server/tunnel-hub.js';
+import type { ConnectTcpFn, LookupFn, LookupRecord } from '../src/server/tunnel-hub.js';
+import { createLogger } from '../src/shared/logger.js';
+import type { AppLogger } from '../src/shared/logger.js';
+import { LIMITS } from '../src/shared/config.js';
+import type { RelayConfig, RelayLimits } from '../src/shared/config.js';
 
 const TOKEN = 'unit-test-token-0123456789abcdef';
 const COLAMS = 'unit-test-colams';

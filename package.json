@@ -14,7 +14,7 @@
     "start:prod": "node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.worker.json",
     "worker:config": "node scripts/worker-configs.mjs generate",
     "build:worker": "node scripts/worker-configs.mjs build",
     "dev:worker": "wrangler dev",

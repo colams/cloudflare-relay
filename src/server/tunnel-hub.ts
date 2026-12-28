@@ -6,13 +6,13 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
 
-import { LIMITS } from './config.js';
-import type { RelayConfig, RelayLimits } from './config.js';
+import { LIMITS } from '../shared/config.js';
+import type { RelayConfig, RelayLimits } from '../shared/config.js';
 import { COLAMS_HEADER, colamsMatches, isColamsExemptPath } from './colams-gate.js';
-import { canonicalizeHost, isHostAllowed } from './host-policy.js';
-import { isPublicAddress } from './ip.js';
-import { createLogger } from './logger.js';
-import type { AppLogger, LogFields, LogLevel } from './logger.js';
+import { canonicalizeHost, isHostAllowed } from '../shared/host-policy.js';
+import { isPublicAddress } from '../shared/ip.js';
+import { createLogger } from '../shared/logger.js';
+import type { AppLogger, LogFields, LogLevel } from '../shared/logger.js';
 
 export type LookupRecord = { address: string; family?: number };
 export type LookupFn = (

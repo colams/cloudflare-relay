@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
-import { LIMITS } from '../src/config.js';
-import type { RelayConfig, RelayLimits } from '../src/config.js';
-import type { AppLogger } from '../src/logger.js';
+import { LIMITS } from '../src/shared/config.js';
+import type { RelayConfig, RelayLimits } from '../src/shared/config.js';
+import type { AppLogger } from '../src/shared/logger.js';
 import { decodeDataFrame, encodeDataFrame } from '../src/worker/frames.js';
 import { startTunnel } from '../src/worker/tunnel.js';
 import type { ConnectTcpFn, LookupFn, LookupRecord } from '../src/worker/tunnel.js';

@@ -1,7 +1,7 @@
-import { loadConfig } from '../config.js';
-import type { RelayConfig, RelayLimits } from '../config.js';
-import type { AppLogger, LogLevel } from '../logger.js';
-import { isColamsExemptPath } from '../path-policy.js';
+import { loadConfig } from '../shared/config.js';
+import type { RelayConfig, RelayLimits } from '../shared/config.js';
+import type { AppLogger, LogLevel } from '../shared/logger.js';
+import { isColamsExemptPath } from '../shared/path-policy.js';
 import { colamsMatches, isAuthorizedHeader } from './auth.js';
 import { docsResponse } from './docs.js';
 import { createWorkerLogger } from './logger.js';
