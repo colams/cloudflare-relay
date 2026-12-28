@@ -110,6 +110,8 @@ npx wrangler secret put RELAY_COLAMS --config .wrangler/worker-configs/region-us
 
 ### 验收 placement
 
+> 快速判定区域路由是否启用：`/healthz?region=nope` 应返回 `400 unknown_region`。若它仍返回 `200 {"ok":true}`，且 `/healthz?region=us` 没有 `cf-placement` 响应头，说明线上网关缺少 `RELAY_REGION_ROUTES` / 区域 Service Binding（常见于只执行了普通 `wrangler deploy`，`?region=` 会被静默忽略）；请按上文 `npm run deploy:worker` 重新部署。2026-12-28 的一次线上排查记录见 [docs/区域出口排查记录-2026-12-28.md](docs/区域出口排查记录-2026-12-28.md)。
+
 1. 用 `/healthz?region=us` 验证请求确实到了区域 Worker——响应头的 `cf-placement` 应为 `remote-<机房>`（`local-<机房>` 表示没有走远）：
 
 ~~~bash

@@ -107,6 +107,7 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 完整验收标准（建议至少重复 5 次，跨几分钟）：
 
 - [ ] `cf-placement` 以 `remote-` 开头，且是靠近配置区域的机房（具体机房码以实际为准）。
+- [ ] `/healthz?region=nope` 返回 `400 unknown_region`；若返回 `200`，说明网关没有启用 `RELAY_REGION_ROUTES`，`?region=` 会被忽略（排查见 [区域出口排查记录-2026-12-28.md](区域出口排查记录-2026-12-28.md)）。
 - [ ] `/debug/egress?region=<id>` 返回的出口/地区信息符合预期，而不是入口机房的默认结果。
 - [ ] 走 `/tunnel` 真实隧道建立到实际目标后，目标服务侧确认出口地区符合预期；**只测 fetch 探针不算完整验收**。
 - [ ] 关掉旧连接并新开客户端（清理旧缓存/旧会话数据），确认走的是新网关与新区域。
@@ -117,6 +118,7 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 | 现象 | 先看什么 |
 | --- | --- |
 | 没有 `cf-placement` 头 / 是 `local-...` | 是否部署的是 Workers 版；目标 Worker 的生成配置里是否写入了 `placement` 并已重新 deploy；等待片刻重试。 |
+| `?region=us` 无 `cf-placement`，且 `?region=nope` 返回 200（预期 400 `unknown_region`） | 线上网关没有启用区域路由：缺少 `RELAY_REGION_ROUTES` 或区域 Service Binding（常见于只执行了普通 `wrangler deploy`）。确认 `colams` / `colams-us` / `colams-sg` 均已按 2.1 用 `npm run deploy:worker` 部署且网关 Vars/Bindings 完整；详见 [区域出口排查记录-2026-12-28.md](区域出口排查记录-2026-12-28.md)。 |
 | `remote-...` 但探针返回仍是入口地区 | placement 已生效，但该机房的出口不在目标地区；换其他 `{provider}:{region}` 逐个实测；也要考虑平台的出口 IP 地理位置判定。 |
 | 探针结果符合预期，但目标仍判定受限 | 检查目标侧的判定依据；清理客户端缓存/旧连接；确认实际走的是新网关与新区域，而不是旧 URL 或旧进程。 |
 | `/tunnel` 连接失败 | 检查 `RELAY_ALLOWED_HOSTS` 是否包含目标域名、`RELAY_COLAMS` 是否一致；确认目标当前 DNS 未解析到平台不可直连的网段。 |
