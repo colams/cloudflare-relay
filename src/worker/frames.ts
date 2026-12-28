@@ -29,5 +29,7 @@ export function encodeDataFrame(streamId: number, payload: Uint8Array): Uint8Arr
 export function decodeDataFrame(frame: Uint8Array): DecodedDataFrame | null {
   if (frame.byteLength < STREAM_HEADER_BYTES) return null;
   const streamId = new DataView(frame.buffer, frame.byteOffset, STREAM_HEADER_BYTES).getUint32(0, false);
+  // streamId 必须是 1..4294967295；0 是非法 id，交给连接级 INVALID_MESSAGE 处理。
+  if (!isValidStreamId(streamId)) throw new RangeError('invalid stream id');
   return { streamId, payload: frame.subarray(STREAM_HEADER_BYTES) };
 }

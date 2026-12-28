@@ -57,6 +57,31 @@ export interface TunnelOptions {
 
 const textEncoder = new TextEncoder();
 
+/** 与 protocol.json 对齐的错误码清单；新增/删除错误码时必须同步契约与测试。 */
+export const STREAM_ERROR_CODES = [
+  'HOST_NOT_ALLOWED',
+  'PORT_NOT_ALLOWED',
+  'DNS_FAILED',
+  'PRIVATE_ADDRESS',
+  'CONNECT_TIMEOUT',
+  'CONNECT_FAILED',
+  'NOT_CONNECTED',
+  'TARGET_ERROR',
+  'BACKPRESSURE',
+  'STREAM_EXISTS',
+  'STREAM_LIMIT',
+  'INTERNAL_ERROR',
+] as const;
+export type StreamErrorCode = (typeof STREAM_ERROR_CODES)[number];
+
+export const CONNECTION_ERROR_CODES = [
+  'INVALID_JSON',
+  'INVALID_MESSAGE',
+  'HANDSHAKE_TIMEOUT',
+  'INTERNAL_ERROR',
+] as const;
+export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[number];
+
 type CodedError = Error & { code?: string };
 
 function timeoutError(): CodedError {
@@ -223,7 +248,7 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     closeSocketQuietly(socket);
   }
 
-  function streamError(stream: StreamState, code: string, message: string): void {
+  function streamError(stream: StreamState, code: StreamErrorCode, message: string): void {
     if (stream.state === 'closed') return;
     streamLog(stream, 'warn', 'stream_error', { code, message });
     releaseStream(stream);
@@ -250,7 +275,7 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     connLog('info', 'tunnel_closed', { durationMs: Date.now() - openedAt });
   }
 
-  function connectionError(code: string, message: string, closeCode: number): void {
+  function connectionError(code: ConnectionErrorCode, message: string, closeCode: number): void {
     if (connectionClosed) return;
     connLog('warn', 'connection_error', { code, message });
     sendJson({ type: 'error', code, message });
@@ -596,7 +621,13 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
   }
 
   function handleBinary(bytes: Uint8Array): void {
-    const decoded = decodeDataFrame(bytes);
+    let decoded;
+    try {
+      decoded = decodeDataFrame(bytes);
+    } catch {
+      connectionError('INVALID_MESSAGE', 'Binary data frame has an invalid stream id', 1002);
+      return;
+    }
     if (!decoded) {
       connectionError('INVALID_MESSAGE', 'Binary data frame must start with a 4-byte stream id', 1002);
       return;

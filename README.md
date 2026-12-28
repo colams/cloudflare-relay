@@ -4,7 +4,7 @@
 
 本仓库仅包含 **Cloudflare Workers 版** 实现，入口是 `src/worker.ts`，部署配置是 `wrangler.jsonc`。
 
-客户端若不按 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md) 改造，将无法与统一多路复用协议的 Workers 服务端互通。接入方变更见 [docs/接入方修改文档.md](docs/接入方修改文档.md)。
+客户端（`relay-desktop`）已完成 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md) 的统一多路复用改造；仍使用旧 `connect` / `connected` 单流协议的客户端无法与本 Workers 服务端互通。接入方变更见 [docs/接入方修改文档.md](docs/接入方修改文档.md)。
 
 ## 目录结构
 
@@ -16,6 +16,9 @@ src/
 scripts/worker-configs.mjs  区域清单 → wrangler 配置生成 / build / deploy
 relay-regions.json          区域清单（id → placement，param）
 wrangler.jsonc              Workers 基础配置（compatibility_date 2026-12-23）
+test/                        Worker 单测（vitest；npm test）
+protocol.json                三仓库共用协议契约（与 koyeb-relay、relay-desktop 逐字节一致）
+security-vectors.json        三仓库共用安全测试向量
 docs/                       协议、接入、客户端改造与 Placement 说明
 ~~~
 
@@ -23,6 +26,7 @@ docs/                       协议、接入、客户端改造与 Placement 说�
 
 ~~~bash
 npm ci
+npm test                  # Worker 单测（协议 / 应用 / 区域 / 配置 / 契约）
 npm run typecheck         # Workers 类型检查
 npm run build             # 类型检查 + 生成 region 配置 + 逐个 wrangler deploy --dry-run（Cloudflare 构建命令）
 npm run build:worker      # 仅生成 region 配置 + 逐个 wrangler deploy --dry-run
@@ -257,4 +261,4 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 
 SSRF 关键点：先对**所有** DNS 结果做 `isPublicAddress`；任一不通过就整条流拒绝；随后用已校验的 **IP**（不再 hostname）调用连接，避免二次解析。host 规范化用 `domainToASCII`，并先拒绝 `/ : ? @` 等 URL 分隔字符与 IP 字面量。
 
-客户端改造见 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md)；接入方修改清单见 [docs/接入方修改文档.md](docs/接入方修改文档.md)。
+客户端协议说明见 [docs/客户端统一协议改造.md](docs/客户端统一协议改造.md)（`relay-desktop` 已实现统一多路复用协议）；接入方修改清单见 [docs/接入方修改文档.md](docs/接入方修改文档.md)。
