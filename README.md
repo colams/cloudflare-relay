@@ -91,6 +91,9 @@ npm run build:worker    # 生成配置，并对每个 Worker 执行 wrangler dep
 npm run deploy:worker   # 先生成配置，先部署全部区域 Worker，再部署网关 Worker
 ~~~
 
+> Cloudflare Workers Builds 的 Git 集成：Build command 用 `npm run build`，Deploy command 要设成 `npm run deploy:worker`。
+> 默认的 `wrangler deploy` 只会按根 `wrangler.jsonc` 部署网关 `colams`，不会部署 `colams-us` / `colams-sg`，也不带 Service Binding 与 `RELAY_REGION_ROUTES`，`?region=` 会失效。
+
 > 部署时记得：**Wrangler secret 不会从一个 Worker 继承到另一个 Worker**。区域 Worker 也走同一套门禁，
 > 所以每个 Worker 都要设置同样的 `RELAY_COLAMS`、按需 `RELAY_TOKEN`。非 secret 的 `vars` 会由脚本从 `wrangler.jsonc` 复制。
 
