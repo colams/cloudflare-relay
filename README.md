@@ -67,7 +67,7 @@ Cloudflare 的 `placement` 是**按 Worker、部署级别**配置的，无法在
 wss://<网关>/tunnel?region=us
         → 网关 Worker（无 placement，入口就近执行）读 region
         → env.RELAY_REGION_US.fetch(原 Request)          // Service Binding
-        → colams-relay-us（placement.region = aws:us-east-1）
+        → colams-us（placement.region = aws:us-east-1）
         → cloudflare:sockets.connect()                     // 从该区域 Worker 出网
 ~~~
 
@@ -90,7 +90,7 @@ wss://<网关>/tunnel?region=us
 ~~~
 
 - `regions.<id>.placement` 用 Wrangler 的 placement 对象；也接受字符串简写，如 `"aws:us-east-1"`。
-- `workerName` 可选，默认 `<wrangler.jsonc 的 name>-<id>`（当前为 `colams-relay-us` / `colams-relay-sg`）。
+- `workerName` 可选，默认 `<wrangler.jsonc 的 name>-<id>`（当前为 `colams-us` / `colams-sg`）。`wrangler.jsonc` 的 `name` 必须与 Cloudflare Dashboard 里的 Worker 名称一致（当前为 `colams`），否则 Workers Builds 会报 name conflict。
 - Service Binding 名由区域 id 自动生成：`RELAY_REGION_<ID大写>`（例如 `RELAY_REGION_US`）。
 - `param` 可改查询参数名（默认 `region`）。不要手动设置 `RELAY_REGION_PARAM` / `RELAY_REGION_ROUTES`，它们由生成脚本写入网关。
 - 脚本生成 `.wrangler/worker-configs/{gateway,region-<id>}.json`；`wrangler.jsonc` 仍是所有 Worker 的基础配置。

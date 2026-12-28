@@ -8,7 +8,7 @@ const scriptPath = '../scripts/worker-configs.mjs';
 const configs = await import(scriptPath);
 
 const base = {
-  name: 'colams-relay',
+  name: 'colams',
   main: 'src/worker/index.ts',
   compatibility_date: '2026-12-23',
   observability: { enabled: true },
@@ -29,8 +29,8 @@ describe('buildWorkerConfigs', () => {
   test('网关加 service bindings 与路由表，不加 placement', () => {
     expect(built.gatewayConfig.placement).toBeUndefined();
     expect(built.gatewayConfig.services).toEqual([
-      { binding: 'RELAY_REGION_US', service: 'colams-relay-us' },
-      { binding: 'RELAY_REGION_SG', service: 'colams-relay-sg' },
+      { binding: 'RELAY_REGION_US', service: 'colams-us' },
+      { binding: 'RELAY_REGION_SG', service: 'colams-sg' },
     ]);
     expect(built.gatewayConfig.vars.RELAY_REGION_PARAM).toBe('region');
     expect(JSON.parse(built.gatewayConfig.vars.RELAY_REGION_ROUTES)).toEqual({
@@ -43,7 +43,7 @@ describe('buildWorkerConfigs', () => {
 
   test('区域 Worker 带对应 placement、禁用公开入口、不继承区域路由键', () => {
     const us = built.regions.find((r: { id: string }) => r.id === 'us');
-    expect(us.config.name).toBe('colams-relay-us');
+    expect(us.config.name).toBe('colams-us');
     expect(us.config.placement).toEqual({ region: 'aws:us-east-1' });
     expect(us.config.workers_dev).toBe(false);
     expect(us.config.preview_urls).toBe(false);
@@ -107,7 +107,7 @@ describe('writeWorkerConfigs', () => {
     const gateway = JSON.parse(readFileSync(result.gatewayConfigPath, 'utf8'));
     const region = JSON.parse(readFileSync(result.regions[0].configPath, 'utf8'));
     expect(gateway.vars.RELAY_REGION_PARAM).toBe('region');
-    expect(gateway.services[0]).toEqual({ binding: 'RELAY_REGION_US', service: 'colams-relay-us' });
+    expect(gateway.services[0]).toEqual({ binding: 'RELAY_REGION_US', service: 'colams-us' });
     expect(region.placement).toEqual({ region: 'aws:us-east-1' });
   });
 });
