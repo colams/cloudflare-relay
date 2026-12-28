@@ -87,6 +87,30 @@ describe('buildWorkerConfigs', () => {
   });
 });
 
+describe('wranglerEnv', () => {
+  test('用目标 Worker 名覆盖 Workers Builds 注入的 WRANGLER_CI_OVERRIDE_NAME', () => {
+    const env = configs.wranglerEnv(
+      'colams-us',
+      {
+        WRANGLER_CI_OVERRIDE_NAME: 'colams',
+        PATH: '/usr/bin',
+        WRANGLER_LOG_PATH: '/custom/wrangler.log',
+      },
+      '/tmp/ignored.log',
+    );
+    expect(env.WRANGLER_CI_OVERRIDE_NAME).toBe('colams-us');
+    expect(env.WRANGLER_HIDE_BANNER).toBe('true');
+    expect(env.WRANGLER_LOG_PATH).toBe('/custom/wrangler.log');
+    expect(env.PATH).toBe('/usr/bin');
+  });
+
+  test('未设置日志路径时使用传入的 logPath；没有 CI 覆盖变量时也固定为目标名', () => {
+    const env = configs.wranglerEnv('colams', {}, '/tmp/wrangler.log');
+    expect(env.WRANGLER_CI_OVERRIDE_NAME).toBe('colams');
+    expect(env.WRANGLER_LOG_PATH).toBe('/tmp/wrangler.log');
+  });
+});
+
 describe('writeWorkerConfigs', () => {
   const tempRoots: string[] = [];
   afterEach(() => {

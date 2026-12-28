@@ -156,19 +156,36 @@ export function writeWorkerConfigs(rootDir = ROOT_DIR) {
   return { ...built, rootDir, outDir };
 }
 
-function runWrangler(args, rootDir) {
+/**
+ * 构造调用 wrangler 的环境变量。
+ * Workers Builds 的 Git 集成会注入 WRANGLER_CI_OVERRIDE_NAME=<CI 项目的 Worker 名>，
+ * wrangler 发现配置里的 name 与它不同时会强制改成该值；多 Worker 部署时，
+ * 区域 Worker 会被改名成网关并覆盖它，网关的 service binding 也就找不到目标（10143）。
+ * 因此每次调用都按本次要部署的目标显式覆盖回真实 Worker 名。
+ */
+export function wranglerEnv(workerName, baseEnv = process.env, logPath) {
+  const env = {
+    ...baseEnv,
+    WRANGLER_HIDE_BANNER: 'true',
+  };
+  // 默认日志目录在 ~/Library/Preferences 下，沙箱环境可能不可写；放进工作区。
+  if (baseEnv.WRANGLER_LOG_PATH === undefined) {
+    env.WRANGLER_LOG_PATH = logPath ?? join(ROOT_DIR, '.wrangler', 'logs', 'wrangler.log');
+  }
+  if (typeof workerName === 'string' && workerName !== '') {
+    env.WRANGLER_CI_OVERRIDE_NAME = workerName;
+  }
+  return env;
+}
+
+function runWrangler(args, rootDir, workerName) {
   const bin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const logDir = join(rootDir, '.wrangler', 'logs');
   mkdirSync(logDir, { recursive: true });
   execFileSync(bin, ['wrangler', ...args], {
     cwd: rootDir,
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      WRANGLER_HIDE_BANNER: 'true',
-      // 默认日志目录在 ~/Library/Preferences 下，沙箱环境可能不可写；放进工作区。
-      WRANGLER_LOG_PATH: process.env.WRANGLER_LOG_PATH ?? join(logDir, 'wrangler.log'),
-    },
+    env: wranglerEnv(workerName, process.env, join(logDir, 'wrangler.log')),
   });
 }
 
@@ -176,21 +193,21 @@ function build(rootDir) {
   const generated = writeWorkerConfigs(rootDir);
   for (const region of generated.regions) {
     const outdir = join(rootDir, 'dist-worker', region.workerName);
-    runWrangler(['deploy', '--dry-run', '--config', region.configPath, '--outdir', outdir], rootDir);
+    runWrangler(['deploy', '--dry-run', '--config', region.configPath, '--outdir', outdir], rootDir, region.workerName);
   }
   runWrangler([
     'deploy', '--dry-run', '--config', generated.gatewayConfigPath,
     '--outdir', join(rootDir, 'dist-worker', generated.gatewayName),
-  ], rootDir);
+  ], rootDir, generated.gatewayName);
 }
 
 function deploy(rootDir) {
   const generated = writeWorkerConfigs(rootDir);
   // 必须先部署区域 Worker，网关的 service bindings 才能解析到已存在的目标。
   for (const region of generated.regions) {
-    runWrangler(['deploy', '--config', region.configPath], rootDir);
+    runWrangler(['deploy', '--config', region.configPath], rootDir, region.workerName);
   }
-  runWrangler(['deploy', '--config', generated.gatewayConfigPath], rootDir);
+  runWrangler(['deploy', '--config', generated.gatewayConfigPath], rootDir, generated.gatewayName);
 }
 
 function main(argv) {

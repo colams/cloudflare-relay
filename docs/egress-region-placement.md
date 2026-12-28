@@ -62,7 +62,7 @@
 ### 2.1 生成与部署
 
 1. 按实际需要编辑 `relay-regions.json`：`param` 是查询参数名（默认 `region`）；`regions` 中每个 id 对应一个区域 Worker。`workerName` 可选，默认 `<wrangler.jsonc 的 name>-<id>`。
-2. 执行 `npm run worker:config` 生成 `.wrangler/worker-configs/{gateway,region-<id>}.json`；`npm run build:worker` 会对每个 Worker 执行 `wrangler deploy --dry-run`；`npm run deploy:worker` 先部署区域 Worker，再部署网关。
+2. 执行 `npm run worker:config` 生成 `.wrangler/worker-configs/{gateway,region-<id>}.json`；`npm run build:worker` 会对每个 Worker 执行 `wrangler deploy --dry-run`；`npm run deploy:worker` 先部署区域 Worker，再部署网关。Workers Builds 的 Git 集成会注入 `WRANGLER_CI_OVERRIDE_NAME=<CI 项目名>` 让 Wrangler 强制改写 Worker 名，脚本已为每个目标覆盖回真实名称（`colams-us` / `colams-sg` / `colams`），避免区域 Worker 被改名为网关后报 `10143`。
 3. **Wrangler secret 不会跨 Worker 继承**：每个 Worker 都要单独设置相同的 `RELAY_COLAMS`、按需设置 `RELAY_TOKEN`。非 secret 的 `vars` 会从 `wrangler.jsonc` 复制到每个 Worker 的生成配置中。
 4. 网关不配置 placement，负责按 `?region=<id>` 原样转发升级请求到对应区域 Worker 的 Service Binding；区域 Worker 的 `workers_dev` 与 `preview_urls` 由脚本关闭，只通过网关访问。
 5. 客户端只在需要指定地区的连接上带 `?region=<id>`，不要把区域拼进全局唯一的 `relayWsUrl`；服务端不会按目标 host 自动选区域。
