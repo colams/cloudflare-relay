@@ -14,7 +14,7 @@ export function canonicalizeHost(input: unknown): string | null {
   if (host.endsWith('.')) host = host.slice(0, -1);
   if (!host || host.length > 253) return null;
   if (net.isIP(host)) return null;
-  // domainToASCII 会把 qq.com/path 当成 URL 并只返回 qq.com；在转换前先拒绝 URL 分隔符和控制字符。
+  // domainToASCII 会把 example.com/path 当成 URL 并只返回 example.com；在转换前先拒绝 URL 分隔符和控制字符。
   if (/[\s/\\:?#@\[\]%\u0000-\u001f\u007f]/.test(host)) return null;
 
   let ascii: string;
@@ -32,7 +32,7 @@ export function canonicalizeHost(input: unknown): string | null {
 
 /**
  * 解析 RELAY_ALLOWED_HOSTS：逗号分隔的域名后缀。
- * 允许写 qq.com、.qq.com 或 *.qq.com 三种等价形式；两种都匹配自身及任意子域。
+ * 允许写 example.com、.example.com 或 *.example.com 三种等价形式；都匹配自身及任意子域。
  */
 export function parseHostSuffixes(raw: string): string[] {
   if (typeof raw !== 'string') {

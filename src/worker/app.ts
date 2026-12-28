@@ -10,8 +10,6 @@ import type { RegionRoutingConfig } from './regions.js';
 import { startTunnel } from './tunnel.js';
 import type { ConnectTcpFn, LookupFn, RelayWebSocket } from './tunnel.js';
 
-const MIGOO_IP_REGION_URL = 'https://us.migoo.ai/beeai/api/v1/auth/ip-region';
-
 export interface RegionBindingFetcher {
   fetch(request: Request): Promise<Response>;
 }
@@ -21,10 +19,11 @@ export interface RelayWorkerEnv {
   RELAY_TOKEN?: string;
   RELAY_ALLOWED_HOSTS?: string;
   RELAY_ALLOWED_PORTS?: string;
-  RELAY_MAX_CONNS?: string;
   LOG_LEVEL?: string;
   RELAY_DOCS_ENABLED?: string;
   RELAY_DEBUG_ENABLED?: string;
+  RELAY_EGRESS_CHECK_URL?: string;
+  RELAY_EGRESS_CHECK_METHOD?: string;
   RELAY_REGION_PARAM?: string;
   RELAY_REGION_ROUTES?: string;
   /** 其余 key 里包含 Service Binding（区域路由的目标 Worker）。 */
@@ -44,14 +43,40 @@ export interface WorkerDeps {
   makeUpgradeResponse?: (client: RelayWebSocket) => Response;
   loggerFactory?: (level: LogLevel) => AppLogger;
   limits?: Partial<RelayLimits>;
-  /** 仅供测试替换 /debug/egress/migoo 的上游 fetch。 */
+  /** 仅供测试替换 /debug/egress 的上游 fetch。 */
   egressFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
+
+interface WorkerRuntime {
+  lookup: LookupFn;
+  connectTcp: ConnectTcpFn;
+  createWebSocketPair: () => RelayWorkerPair;
+  limits?: Partial<RelayLimits>;
+  upgradeResponse: (client: RelayWebSocket) => Response;
+  egressFetch: (input: string, init?: RequestInit) => Promise<Response>;
+}
+
+interface RouteContext {
+  request: Request;
+  pathname: string;
+  config: RelayConfig;
+  logger: AppLogger;
+  runtime: WorkerRuntime;
+}
+
+type RouteHandler = (ctx: RouteContext) => Response | Promise<Response>;
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body) + '\n', {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
+  });
+}
+
+function notFoundResponse(): Response {
+  return new Response('Not Found\n', {
+    status: 404,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
   });
 }
 
@@ -70,11 +95,13 @@ function isRegionBindingFetcher(value: unknown): value is RegionBindingFetcher {
   );
 }
 
-async function debugEgressMigoo(
+async function debugEgress(
   egressFetch: (input: string, init?: RequestInit) => Promise<Response>,
+  url: string,
+  method: 'GET' | 'POST',
 ): Promise<Response> {
   try {
-    const upstream = await egressFetch(MIGOO_IP_REGION_URL, { method: 'POST' });
+    const upstream = await egressFetch(url, { method });
     const text = await upstream.text();
     return new Response(text, {
       status: upstream.status,
@@ -83,18 +110,95 @@ async function debugEgressMigoo(
         'cache-control': 'no-store',
       },
     });
-  } catch (err) {
-    return jsonResponse(502, {
-      error: 'debug_egress_failed',
-      message: err instanceof Error ? err.message : String(err),
-    });
+  } catch {
+    return jsonResponse(502, { error: 'debug_egress_failed' });
   }
 }
 
+function handleHealthz(): Response {
+  return jsonResponse(200, { ok: true });
+}
+
+function handleDocs(ctx: RouteContext): Response {
+  return docsResponse(ctx.pathname, ctx.config) ?? notFoundResponse();
+}
+
+function handleDebugEgress(ctx: RouteContext): Promise<Response> | Response {
+  const { config, runtime } = ctx;
+  if (!config.debugEnabled || config.egressCheckUrl === '') {
+    return notFoundResponse();
+  }
+  return debugEgress(runtime.egressFetch, config.egressCheckUrl, config.egressCheckMethod);
+}
+
+async function handleTunnel(ctx: RouteContext): Promise<Response> {
+  const { request, config, logger, runtime } = ctx;
+  const upgrade = (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket';
+  if (!upgrade) {
+    return new Response(JSON.stringify({ error: 'upgrade_required' }) + '\n', {
+      status: 426,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        upgrade: 'websocket',
+      },
+    });
+  }
+
+  if (config.token !== '') {
+    const authorized = await isAuthorizedHeader(
+      request.headers.get('authorization'),
+      config.token,
+    );
+    if (!authorized) {
+      return new Response('Unauthorized\n', {
+        status: 401,
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'www-authenticate': 'Bearer',
+        },
+      });
+    }
+  }
+
+  const pair = runtime.createWebSocketPair();
+  const server = pair[1];
+  const client = pair[0];
+  // binaryType 必须在 accept() 前设置；否则新兼容日期下二进制消息会变成 Blob。
+  server.binaryType = 'arraybuffer';
+  server.accept();
+  startTunnel(server, {
+    config,
+    limits: runtime.limits,
+    logger,
+    lookup: runtime.lookup,
+    connectTcp: runtime.connectTcp,
+  });
+  return runtime.upgradeResponse(client);
+}
+
+/**
+ * 精确路由表：按 URL 的 pathname 匹配，不把查询参数算进路由。
+ * ?region=<id> 由网关在进入路由表之前单独处理（转发到区域 Worker）。
+ */
+const ROUTES: ReadonlyMap<string, RouteHandler> = new Map<string, RouteHandler>([
+  ['/healthz', handleHealthz],
+  ['/api', handleDocs],
+  ['/api-json', handleDocs],
+  ['/doc.html', handleDocs],
+  ['/debug/egress', handleDebugEgress],
+  ['/tunnel', handleTunnel],
+]);
+
 export function createWorkerApp(deps: WorkerDeps) {
   const loggerFactory = deps.loggerFactory ?? createWorkerLogger;
-  const upgradeResponse = deps.makeUpgradeResponse ?? defaultUpgradeResponse;
-  const egressFetch = deps.egressFetch ?? fetch;
+  const runtime: WorkerRuntime = {
+    lookup: deps.lookup,
+    connectTcp: deps.connectTcp,
+    createWebSocketPair: deps.createWebSocketPair,
+    limits: deps.limits,
+    upgradeResponse: deps.makeUpgradeResponse ?? defaultUpgradeResponse,
+    egressFetch: deps.egressFetch ?? fetch,
+  };
 
   return {
     async fetch(request: Request, env: RelayWorkerEnv): Promise<Response> {
@@ -109,8 +213,9 @@ export function createWorkerApp(deps: WorkerDeps) {
 
       const url = new URL(request.url);
       const pathname = url.pathname;
+      const logger = loggerFactory(config.logLevel);
 
-      // 与 Node 版一致：除 /healthz 与文档/静态资源路径外，先过 X-Relay-Colams。
+      // 除 /healthz 与 Worker 文档入口外，先过 X-Relay-Colams 门禁。
       if (!isColamsExemptPath(pathname)) {
         const providedColams = request.headers.get('x-relay-colams');
         if (!(await colamsMatches(providedColams, config.colams))) {
@@ -137,7 +242,6 @@ export function createWorkerApp(deps: WorkerDeps) {
             region: regionDecision.region,
           });
         }
-        const logger = loggerFactory(config.logLevel);
         logger.info('region_route', { region: regionDecision.region });
         try {
           // 原样转发升级请求：保留 Upgrade 头、鉴权头、CF 上下文与原始 URL。
@@ -154,65 +258,9 @@ export function createWorkerApp(deps: WorkerDeps) {
         }
       }
 
-      if (pathname === '/healthz') {
-        return jsonResponse(200, { ok: true });
-      }
-
-      const docs = docsResponse(pathname, config);
-      if (docs) return docs;
-
-      if (config.debugEnabled && pathname === '/debug/egress/migoo') {
-        return debugEgressMigoo(egressFetch);
-      }
-
-      if (pathname === '/tunnel') {
-        const upgrade = (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket';
-        if (!upgrade) {
-          return new Response(JSON.stringify({ error: 'upgrade_required' }) + '\n', {
-            status: 426,
-            headers: {
-              'content-type': 'application/json; charset=utf-8',
-              upgrade: 'websocket',
-            },
-          });
-        }
-
-        if (config.token !== '') {
-          const authorized = await isAuthorizedHeader(
-            request.headers.get('authorization'),
-            config.token,
-          );
-          if (!authorized) {
-            return new Response('Unauthorized\n', {
-              status: 401,
-              headers: {
-                'content-type': 'text/plain; charset=utf-8',
-                'www-authenticate': 'Bearer',
-              },
-            });
-          }
-        }
-
-        const pair = deps.createWebSocketPair();
-        const server = pair[1];
-        const client = pair[0];
-        // binaryType 必须在 accept() 前设置；否则新兼容日期下二进制消息会变成 Blob。
-        server.binaryType = 'arraybuffer';
-        server.accept();
-        startTunnel(server, {
-          config,
-          limits: deps.limits,
-          logger: loggerFactory(config.logLevel),
-          lookup: deps.lookup,
-          connectTcp: deps.connectTcp,
-        });
-        return upgradeResponse(client);
-      }
-
-      return new Response('Not Found\n', {
-        status: 404,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      });
+      const handler = ROUTES.get(pathname);
+      if (!handler) return notFoundResponse();
+      return handler({ request, pathname, config, logger, runtime });
     },
   };
 }

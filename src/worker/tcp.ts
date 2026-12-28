@@ -15,7 +15,7 @@ function timeoutError(): Error & { code: string } {
 
 /**
  * 用已经通过 DNS+公网校验的 IP 字面量发起原始 TCP；不在这里解析域名。
- * secureTransport 保持 off：内层 TLS 仍由桌面端与目标端端到端握手，Worker 只转发密文字节。
+ * secureTransport 保持 off：内层 TLS 仍由客户端与目标端端到端握手，Worker 只转发密文字节。
  */
 export const connectTcp: ConnectTcpFn = async (address, port, timeoutMs) => {
   const socket = connect(

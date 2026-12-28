@@ -1,8 +1,0 @@
-node_modules
-dist
-coverage
-test
-*.tsbuildinfo
-*.log
-.git
-.gitignore

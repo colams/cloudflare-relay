@@ -2,12 +2,14 @@
 # 部署时用 `npx wrangler secret put RELAY_COLAMS` 设置真实值。
 RELAY_COLAMS=change-me
 # RELAY_TOKEN=
-# RELAY_ALLOWED_HOSTS=qq.com,gtimg.com
+# RELAY_ALLOWED_HOSTS=example.com
 # RELAY_ALLOWED_PORTS=443,80
-# RELAY_MAX_CONNS=256
 # LOG_LEVEL=info
 # RELAY_DOCS_ENABLED=true
 # RELAY_DEBUG_ENABLED=false
+# 通用出网探针（仅调试用）：配置任意返回出口/地区信息的 http(s) 地址；GET 或 POST。
+# RELAY_EGRESS_CHECK_URL=https://probe.example.com/egress
+# RELAY_EGRESS_CHECK_METHOD=GET
 #
 # ?region= 的 Service Binding 路由来自 relay-regions.json（npm run worker:config 生成的
 # .wrangler/worker-configs/*.json），不要在 .dev.vars 里手工配 RELAY_REGION_*。
