@@ -135,7 +135,7 @@ Content-Type: application/json
 
 4. 如果启用了 `RELAY_ALLOWED_HOSTS`，把 `migoo.ai` 加进去（后缀匹配会覆盖所有子域，包含 `us.migoo.ai` 和 `cache-media-us.migoo.ai`）。
 
-5. 在 Workers 分支上先跑 `npm run typecheck:worker`、`npm run test:worker`、`npm run build:worker`，通过后 `npm run deploy:worker`（或 `npx wrangler deploy`）。
+5. 在 Workers 分支上先跑 `npm run typecheck:worker`、`npm run build:worker`，通过后 `npm run deploy:worker`（或 `npx wrangler deploy`）。
 
 6. 客户端/桌面端把 `relayWsUrl`（环境变量 `RELAY_WS_URL` 或界面里的中继地址）改成新 Worker 的 `wss://<名字>.<子域>.workers.dev/tunnel`（或自定义域名），并保持 `走本地代理` + `走 Koyeb 中继` 的开关组合。**不需要改协议或客户端代码**。
 

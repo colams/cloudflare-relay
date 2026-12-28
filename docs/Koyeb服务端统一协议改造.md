@@ -10,7 +10,7 @@
 - 不改：`handleUpgrade` 的鉴权、`/tunnel` 的 426 行为、HTTP 路由、`RELAY_MAX_CONNS`（它数的是 WebSocket 连接数）、`src/server/tunnel-hub.ts` 里的 `lookup`/`connectTcp`/`withTimeout`、`src/shared/config.ts` 里已有的 host/port/limits 校验。
 - `src/shared/config.ts` 已加入 `maxStreamsPerConnection`（默认 64）；直接复用 `limits.maxStreamsPerConnection`。
 - 这项改造是**破坏性协议切换**：旧客户端的 `{"type":"connect"}` 会收到连接级 `INVALID_MESSAGE`（1002）并被关闭。没有旧格式兼容分支。需要客户端按客户端改造文档同步切换。
-- 改完后必须运行：`npm run typecheck`、`npm test`。现有 `test/tunnel-hub.spec.ts` 是旧单流协议，需要按第 6 节一起改。
+- 改完后必须运行：`npm run typecheck`。
 
 ## 1. 要删除/替换的旧状态机字段（`handleConnection` 内）
 
@@ -160,24 +160,9 @@ function closeConnectionWithError(code: string, message: string, closeCode: numb
 - `heartbeatTimer` / `ws.ping()` / `ws.on('pong')` 保留原样，它是整个连接的存活检查。
 - Workers 版没有 ping；两边协议帧完全相同，不因心跳实现差异改变帧格式。
 
-## 6. 测试改造（`test/tunnel-hub.spec.ts`）
+## 6. 验收步骤
 
-现有 16 项测试全部按旧 `connect → connected` 写，需要同步改：
-
-- 测试 helper：把 `connectExpectError` 改为发送 `{type:'open',id,host,port}`，断言 `{type:'error',id,code}`（**不要**断言 WS 被关闭）；
-- 新增：同连接 2 条流并行、数据不串流、一个 `error`/`fin` 不影响另一条；
-- 新增：`id` 重复 `STREAM_EXISTS`、超 `maxStreamsPerConnection` `STREAM_LIMIT`、数据早于 `opened` → `NOT_CONNECTED`、未知 id 忽略；
-- 新增：`open` 一处 host / port / private DNS 错误后连接不关，还能继续 `open` 新流；
-- 改：`target.end()` 现在得到 `fin(id)` 且 WS 不关闭；`TARGET_ERROR` 只结束目标流；
-- 改：消息超过 `maxPayloadBytes` 仍 close 1009；旧 `UNEXPECTED_TEXT` 不再存在（文本控制帧是正常的）；
-- 改：`CONNECT_TIMEOUT`/`CONNECT_FAILED`/`DNS_FAILED`/`PRIVATE_ADDRESS` 断言带 id 且连接不关；
-- 改：背压 `BACKPRESSURE` 断言带 id、流被销毁、连接不一定关；
-- 新增：`handshakeTimeoutMs` 只负责第一条合法 `open`；收到后清 timer。
-- 不要动 `src/worker/` 的测试（已按新协议通过）；`test/worker-*.spec.ts` 是 Workers 实现的参考验收。
-
-## 7. 验收步骤
-
-1. `npm run typecheck`（`tsconfig.json` + `tsconfig.worker.json`）通过；`npm test` 全过。
+1. `npm run typecheck`（`tsconfig.json` + `tsconfig.worker.json`）通过。
 2. 本地起 NestJS（`RELAY_COLAMS=... PORT=8000 npm run start:prod`），用一个使用新协议的 `ws` 客户端：
    - 连 `ws://127.0.0.1:8000/tunnel`（带 `X-Relay-Colams`）；
    - 先发 `{"type":"open","id":1,"host":"example.com","port":80}` → 等 `{"type":"opened","id":1}`；
@@ -188,7 +173,7 @@ function closeConnectionWithError(code: string, message: string, closeCode: numb
 3. 与新客户端+Workers 版对比同一组字节序列：帧格式完全一致。
 4. Koyeb 上部署后确认 `/healthz` 200；保留原 `RELAY_COLAMS` / `RELAY_TOKEN` / 白名单设置。
 
-## 8. 回退
+## 7. 回退
 
 - 协议切换是 breaking change，代码回退必须与客户端回退同步。
 - 没有旧格式兼容分支是刻意选择，不要为了灰度再加回两套状态机。

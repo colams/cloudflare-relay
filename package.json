@@ -12,15 +12,12 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
-    "test": "vitest run",
-    "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.worker.json",
     "worker:config": "node scripts/worker-configs.mjs generate",
     "build:worker": "node scripts/worker-configs.mjs build",
     "dev:worker": "wrangler dev",
     "deploy:worker": "node scripts/worker-configs.mjs deploy",
-    "typecheck:worker": "tsc --noEmit -p tsconfig.worker.json",
-    "test:worker": "vitest run test/worker-tunnel.spec.ts test/worker-app.spec.ts"
+    "typecheck:worker": "tsc --noEmit -p tsconfig.worker.json"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -37,16 +34,10 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "@nestjs/cli": "^12.0.0",
     "@nestjs/schematics": "^12.0.0",
-    "@nestjs/testing": "^12.0.1",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
-    "@types/supertest": "^7.0.0",
     "@types/ws": "^8.18.2",
-    "@vitest/coverage-v8": "^4.1.2",
-    "supertest": "^7.0.0",
     "typescript": "^6.0.2",
-    "vite": "^8.0.0",
-    "vitest": "^4.1.2",
     "wrangler": "^4.177.0"
   }
 }

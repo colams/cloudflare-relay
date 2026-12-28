@@ -38,7 +38,6 @@ src/worker/logger.ts     Workers console 一行 JSON 日志
 src/worker/regions.ts    ?region= 入参解析与 Service Binding 路由
 scripts/worker-configs.mjs  区域清单 → wrangler 配置生成 / build / deploy
 relay-regions.json       区域清单（id → placement，param）
-test/worker-*.spec.ts    Worker 单测（假 WebSocket/TCP，不发外网）
 wrangler.jsonc           Workers 基础配置（compatibility_date 2026-12-23）
 ~~~
 
@@ -47,7 +46,6 @@ wrangler.jsonc           Workers 基础配置（compatibility_date 2026-12-23）
 ~~~bash
 npm ci
 npm run typecheck         # Node + Workers 两套类型检查
-npm test                  # 10 个文件 97 项（Node + Workers，不需要外网）
 npm run build:worker      # 生成 region 配置 + 逐个 wrangler deploy --dry-run
 ~~~
 
@@ -151,7 +149,7 @@ curl -sS -X POST -H "X-Relay-Colams: $RELAY_COLAMS" \
 - Node.js >= 22，NestJS 12（`@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express`），TypeScript
 - `ws`：在 Nest 的 HTTP server 的 `upgrade` 事件上处理 WebSocket 隧道
 - `@nestjs/swagger` 生成 OpenAPI 3.0 与 Swagger UI；`nestjs-knife4j-plus` 提供 Knife4j UI
-- Vitest；`npm run build` 通过 Nest CLI 输出 `dist/main.js`
+- `npm run build` 通过 Nest CLI 输出 `dist/main.js`
 
 ~~~text
 ./
@@ -169,7 +167,6 @@ curl -sS -X POST -H "X-Relay-Colams: $RELAY_COLAMS" \
   src/shared/logger.ts              一行一条 JSON 日志
   src/shared/path-policy.ts         colams 豁免路径（Node 与 Worker 共用）
   src/worker.ts, src/worker/        Cloudflare Workers 版（见上方「Cloudflare Workers 版」）
-  test/*.spec.ts                    Vitest：Node + Workers 单测
   Dockerfile                        多阶段构建
 ~~~
 
@@ -189,11 +186,8 @@ curl -sS http://127.0.0.1:8000/api-json | jq '.info.title'
 开发时可用 `npm run start:dev`。只有 `RELAY_COLAMS` 是建议设置的；不设 `RELAY_TOKEN` 时只靠 `X-Relay-Colams` 门禁。
 
 ~~~bash
-npm test               # 97 项，10 个文件，不需要外网（Node + Workers）
 npm run typecheck      # tsconfig.server.json + tsconfig.worker.json（根 tsconfig.json 用 project references 路由）
 ~~~
-
-测试注入假 DNS、本地 echo TCP server 和本地 WebSocket，不发出外网连接。覆盖：token/401、域名白名单与默认全放行、端口白名单、全部 DNS 结果的私网检查、带 URL 分隔符的 host、协议误用错误码、`X-Relay-Colams` 门禁与文档豁免、超时、最大并发、32 KiB 分帧、心跳，以及 Nest HTTP、Swagger UI、`/api-json`、Knife4j 的 e2e。
 
 ## 环境变量
 

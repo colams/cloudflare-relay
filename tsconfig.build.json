@@ -11,10 +11,8 @@
   ],
   "exclude": [
     "node_modules",
-    "test",
     "dist",
     "src/worker",
-    "src/worker.ts",
-    "**/*.spec.ts"
+    "src/worker.ts"
   ]
 }
