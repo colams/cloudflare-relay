@@ -8,6 +8,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "build": "npm run typecheck && npm run build:worker",
     "typecheck": "tsc --noEmit -p tsconfig.worker.json",
     "typecheck:worker": "tsc --noEmit -p tsconfig.worker.json",
     "worker:config": "node scripts/worker-configs.mjs generate",

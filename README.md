@@ -24,7 +24,8 @@ docs/                       协议、接入、客户端改造与 Placement 说�
 ~~~bash
 npm ci
 npm run typecheck         # Workers 类型检查
-npm run build:worker      # 生成 region 配置 + 逐个 wrangler deploy --dry-run
+npm run build             # 类型检查 + 生成 region 配置 + 逐个 wrangler deploy --dry-run（Cloudflare 构建命令）
+npm run build:worker      # 仅生成 region 配置 + 逐个 wrangler deploy --dry-run
 ~~~
 
 本地开发前把 `.dev.vars.example` 复制为 `.dev.vars`，填入 `RELAY_COLAMS` 后运行 `npm run dev:worker`。
