@@ -87,6 +87,15 @@ describe('buildWorkerConfigs', () => {
   });
 });
 
+describe('isWorkersBuildsCI', () => {
+  test('存在非空 WRANGLER_CI_MATCH_TAG 时判定为 Workers Builds 环境', () => {
+    expect(configs.isWorkersBuildsCI({ WRANGLER_CI_MATCH_TAG: 'worker-tag-123' })).toBe(true);
+    expect(configs.isWorkersBuildsCI({ WRANGLER_CI_MATCH_TAG: '' })).toBe(false);
+    expect(configs.isWorkersBuildsCI({ WRANGLER_CI_MATCH_TAG: '   ' })).toBe(false);
+    expect(configs.isWorkersBuildsCI({})).toBe(false);
+  });
+});
+
 describe('wranglerEnv', () => {
   test('用目标 Worker 名覆盖 Workers Builds 注入的 WRANGLER_CI_OVERRIDE_NAME', () => {
     const env = configs.wranglerEnv(

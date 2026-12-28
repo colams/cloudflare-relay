@@ -92,12 +92,14 @@ wss://<网关>/tunnel?region=us
 ~~~bash
 npm run worker:config   # 只生成 .wrangler/worker-configs/*.json
 npm run build:worker    # 生成配置，并对每个 Worker 执行 wrangler deploy --dry-run
-npm run deploy:worker   # 先生成配置，先部署全部区域 Worker，再部署网关 Worker
+npm run deploy:worker   # 本地：先部署全部区域 Worker，再部署网关 Worker（Workers Builds 中只部署网关）
+npm run deploy:regions  # 只部署区域 Worker（colams-us / colams-sg），用于首次创建或区域代码更新
 ~~~
 
-> Cloudflare Workers Builds 的 Git 集成：Build command 用 `npm run build`，Deploy command 要设成 `npm run deploy:worker`。
+> Cloudflare Workers Builds 的 Git 集成：Build command 用 `npm run build`，Deploy command 用 `npm run deploy:worker`。
 > 默认的 `wrangler deploy` 只会按根 `wrangler.jsonc` 部署网关 `colams`，不会部署 `colams-us` / `colams-sg`，也不带 Service Binding 与 `RELAY_REGION_ROUTES`，`?region=` 会失效。
-> Workers Builds 还会注入 `WRANGLER_CI_OVERRIDE_NAME=<CI 项目名>`，Wrangler 发现配置里的 Worker 名不同时会强制改名成它。`npm run build` / `npm run deploy:worker` 已按每个目标的真实 Worker 名覆盖该变量，日志中不应再出现 `Failed to match Worker name`；若出现，说明运行的脚本不是最新版，区域 Worker 会被误部署成网关同名并导致 `10143`。
+> Workers Builds 一个 Git 项目只能部署它绑定的那个 Worker：构建环境会注入 `WRANGLER_CI_MATCH_TAG`，Wrangler 部署前校验目标 Worker 必须存在且就是这个 Worker，所以脚本在检测到该变量时只部署网关（使用带 Service Binding 与路由变量的 `gateway.json`）。**首次部署**或区域 Worker 有更新时，需在已登录 wrangler 的本机执行 `npm run deploy:regions`（或 `npm run deploy:worker` 全量一次）创建/更新 `colams-us`、`colams-sg`；否则网关部署会报 `10143`。也可为每个区域 Worker 各建一个独立的 Workers Builds 项目。
+> 另外，Workers Builds 会注入 `WRANGLER_CI_OVERRIDE_NAME=<CI 项目名>` 让 Wrangler 强制改名；脚本调用时已按目标 Worker 名覆盖，日志中不应出现 `Failed to match Worker name`。
 
 > 部署时记得：**Wrangler secret 不会从一个 Worker 继承到另一个 Worker**。区域 Worker 也走同一套门禁，
 > 所以每个 Worker 都要设置同样的 `RELAY_COLAMS`、按需 `RELAY_TOKEN`。非 secret 的 `vars` 会由脚本从 `wrangler.jsonc` 复制。

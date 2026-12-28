@@ -178,6 +178,17 @@ export function wranglerEnv(workerName, baseEnv = process.env, logPath) {
   return env;
 }
 
+/**
+ * Workers Builds 的 Git 集成一个项目只能部署它绑定的那个 Worker：
+ * 构建环境注入 WRANGLER_CI_MATCH_TAG（绑定 Worker 的 id），wrangler 部署前会校验目标
+ * Worker 存在且 tag 相同，部署 colams-us / colams-sg 会被拒绝。此时 deploy() 只部署网关，
+ * 区域 Worker 需在本地用 npm run deploy:regions 部署（或各自建立独立的 Builds 项目）。
+ */
+export function isWorkersBuildsCI(baseEnv = process.env) {
+  const tag = baseEnv.WRANGLER_CI_MATCH_TAG;
+  return typeof tag === 'string' && tag.trim() !== '';
+}
+
 function runWrangler(args, rootDir, workerName) {
   const bin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const logDir = join(rootDir, '.wrangler', 'logs');
@@ -203,11 +214,24 @@ function build(rootDir) {
 
 function deploy(rootDir) {
   const generated = writeWorkerConfigs(rootDir);
+  if (isWorkersBuildsCI()) {
+    console.log('检测到 Workers Builds 环境：只部署网关 Worker（区域 Worker 需先通过 npm run deploy:regions 部署）');
+    runWrangler(['deploy', '--config', generated.gatewayConfigPath], rootDir, generated.gatewayName);
+    return;
+  }
   // 必须先部署区域 Worker，网关的 service bindings 才能解析到已存在的目标。
   for (const region of generated.regions) {
     runWrangler(['deploy', '--config', region.configPath], rootDir, region.workerName);
   }
   runWrangler(['deploy', '--config', generated.gatewayConfigPath], rootDir, generated.gatewayName);
+}
+
+/** 只部署区域 Worker（创建/更新 colams-us、colams-sg），不触碰网关。 */
+function deployRegions(rootDir) {
+  const generated = writeWorkerConfigs(rootDir);
+  for (const region of generated.regions) {
+    runWrangler(['deploy', '--config', region.configPath], rootDir, region.workerName);
+  }
 }
 
 function main(argv) {
@@ -225,7 +249,11 @@ function main(argv) {
     deploy(rootDir);
     return;
   }
-  throw new Error(`未知命令: ${command}（支持 generate / build / deploy）`);
+  if (command === 'deploy-regions') {
+    deployRegions(rootDir);
+    return;
+  }
+  throw new Error(`未知命令: ${command}（支持 generate / build / deploy / deploy-regions）`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

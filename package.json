@@ -15,7 +15,8 @@
     "worker:config": "node scripts/worker-configs.mjs generate",
     "build:worker": "node scripts/worker-configs.mjs build",
     "dev:worker": "wrangler dev",
-    "deploy:worker": "node scripts/worker-configs.mjs deploy"
+    "deploy:worker": "node scripts/worker-configs.mjs deploy",
+    "deploy:regions": "node scripts/worker-configs.mjs deploy-regions"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
