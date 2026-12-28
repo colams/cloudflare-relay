@@ -9,6 +9,8 @@ export interface RelayLimits {
   wsHighWaterBytes: number;
   wsLowWaterBytes: number;
   maxAddressesPerHost: number;
+  /** Workers 版：单条 WebSocket 连接上同时活动（opening + open）的流上限。 */
+  maxStreamsPerConnection: number;
 }
 
 /** 协议层与资源限制常量。connectTimeoutMs 15s：跨境 DNS+TCP 建连实测 3–10s，留足缓冲避免擦边超时。 */
@@ -20,6 +22,7 @@ export const LIMITS: RelayLimits = Object.freeze({
   wsHighWaterBytes: 1024 * 1024,
   wsLowWaterBytes: 256 * 1024,
   maxAddressesPerHost: 16,
+  maxStreamsPerConnection: 64,
 });
 
 export interface RelayConfig {
@@ -32,6 +35,8 @@ export interface RelayConfig {
   maxConns: number;
   logLevel: LogLevel;
   docsEnabled: boolean;
+  /** 仅 Workers 版：是否启用 /debug/* 诊断路由。 */
+  debugEnabled: boolean;
 }
 
 /** NestJS DI 的配置注入 token（AppModule.forRoot 提供）。 */
@@ -135,6 +140,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`LOG_LEVEL 只能是: ${[...LOG_LEVELS].join(', ')}`);
   }
   const docsEnabled = parseBoolean(env.RELAY_DOCS_ENABLED, 'RELAY_DOCS_ENABLED', true);
+  const debugEnabled = parseBoolean(env.RELAY_DEBUG_ENABLED, 'RELAY_DEBUG_ENABLED', false);
 
   return {
     port,
@@ -145,5 +151,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     maxConns,
     logLevel: logLevelRaw as LogLevel,
     docsEnabled,
+    debugEnabled,
   };
 }

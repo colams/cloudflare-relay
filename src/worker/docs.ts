@@ -8,7 +8,7 @@ export function openApiDocument(config: RelayConfig): Record<string, unknown> {
       title: 'colams relay (Cloudflare Workers)',
       version: '0.2.0',
       description:
-        'WebSocket 隧道：先发 {"type":"connect","host":"...","port":443}，收到 {"type":"connected"} 后发送二进制原始 TCP 字节。',
+        'WebSocket 统一多路复用隧道：文本控制帧 open/opened/fin/error；二进制数据帧 = [4 字节大端 streamId][原始 TCP 字节]。',
     },
     paths: {
       '/healthz': {
@@ -21,7 +21,7 @@ export function openApiDocument(config: RelayConfig): Record<string, unknown> {
         get: {
           summary: 'WebSocket 隧道入口（HTTP 普通请求返回 426）',
           description:
-            '必须带 Upgrade: websocket 与 X-Relay-Colams。设置了 RELAY_TOKEN 时还需 Authorization: Bearer <token>。',
+            '必须带 Upgrade: websocket 与 X-Relay-Colams。设置了 RELAY_TOKEN 时还需 Authorization: Bearer <token>。可选 ?region=<id> 选择放置区域。',
           responses: {
             '101': { description: 'Switching Protocols' },
             '401': { description: 'Bearer token 缺失或错误' },

@@ -5,6 +5,12 @@ import type { RelayConfig, RelayLimits } from '../config.js';
 import { canonicalizeHost, isHostAllowed } from '../host-policy.js';
 import { isPublicAddress } from '../ip.js';
 import type { AppLogger, LogFields, LogLevel } from '../logger.js';
+import {
+  STREAM_HEADER_BYTES,
+  decodeDataFrame,
+  encodeDataFrame,
+  isValidStreamId,
+} from './frames.js';
 
 export interface LookupRecord {
   address: string;
@@ -49,7 +55,6 @@ export interface TunnelOptions {
   connectionId?: string;
 }
 
-const WS_OPEN = 1;
 const textEncoder = new TextEncoder();
 
 type CodedError = Error & { code?: string };
@@ -143,9 +148,23 @@ function randomConnectionId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+interface StreamState {
+  id: number;
+  host: string;
+  port: number;
+  state: 'opening' | 'open' | 'closed';
+  socket: RelaySocket | null;
+  writer: WritableStreamDefaultWriter<Uint8Array> | null;
+  writeChain: Promise<void>;
+  queuedBytes: number;
+  startedAt: number;
+}
+
 /**
- * 接管一条已经 accept 的 Worker WebSocket，运行协议 v1 状态机。
- * 第一次消息必须是 connect 文本帧；之后二进制帧按原始 TCP 字节转发。
+ * 接管一条已经 accept 的 Worker WebSocket，运行统一多路复用隧道协议：
+ * - 文本控制帧：open / fin（client → server），opened / fin / error（server → client）；
+ * - 二进制数据帧：4 字节大端 streamId + payload，可同时承载多条目标 TCP 流。
+ * 一条连接内的多条流互不干扰；连接关闭才会终止全部流。
  */
 export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
   const { config, logger, lookup, connectTcp } = options;
@@ -153,119 +172,164 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
   const connId = options.connectionId ?? randomConnectionId();
   const openedAt = Date.now();
 
-  let phase: 'awaiting_connect' | 'connecting' | 'open' | 'closing' | 'closed' = 'awaiting_connect';
-  let host: string | null = null;
-  let port: number | null = null;
-  let targetSocket: RelaySocket | null = null;
-  let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
-  let writeChain: Promise<void> = Promise.resolve();
-  let queuedBytes = 0;
+  const streams = new Map<number, StreamState>();
+  let connectionClosed = false;
   let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let queuedBytes = 0;
 
-  function log(level: Exclude<LogLevel, 'silent'>, event: string, extra: LogFields = {}): void {
-    logger[level](event, { conn: connId, host, port, ...extra });
+  function connLog(
+    level: Exclude<LogLevel, 'silent'>,
+    event: string,
+    extra: LogFields = {},
+  ): void {
+    logger[level](event, { conn: connId, ...extra });
   }
 
-  function clearTimers(): void {
+  function streamLog(
+    stream: StreamState,
+    level: Exclude<LogLevel, 'silent'>,
+    event: string,
+    extra: LogFields = {},
+  ): void {
+    logger[level](event, {
+      conn: connId,
+      stream: stream.id,
+      host: stream.host,
+      port: stream.port,
+      ...extra,
+    });
+  }
+
+  function clearHandshakeTimer(): void {
     if (handshakeTimer !== null) {
       clearTimeout(handshakeTimer);
       handshakeTimer = null;
     }
   }
 
-  function releaseTarget(): void {
-    const socket = targetSocket;
-    targetSocket = null;
-    writer = null;
+  function sendJson(payload: unknown): void {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {}
+  }
+
+  function releaseStream(stream: StreamState): void {
+    if (stream.state === 'closed') return;
+    stream.state = 'closed';
+    streams.delete(stream.id);
+    const socket = stream.socket;
+    stream.socket = null;
+    stream.writer = null;
     closeSocketQuietly(socket);
   }
 
-  function sendErrorAndClose(code: string, message: string, closeCode: number): void {
-    if (phase === 'closing' || phase === 'closed') return;
-    phase = 'closing';
-    clearTimers();
-    releaseTarget();
-    log('warn', 'tunnel_error', { code, message });
-    try {
-      ws.send(JSON.stringify({ type: 'error', code, message }));
-    } catch {}
-    try {
-      ws.close(closeCode, code);
-    } catch {
-      try { ws.close(); } catch {}
-    }
+  function streamError(stream: StreamState, code: string, message: string): void {
+    if (stream.state === 'closed') return;
+    streamLog(stream, 'warn', 'stream_error', { code, message });
+    releaseStream(stream);
+    sendJson({ type: 'error', id: stream.id, code, message });
   }
 
-  function closeGracefully(code: number, reason: string): void {
-    if (phase === 'closing' || phase === 'closed') return;
-    phase = 'closing';
-    clearTimers();
-    releaseTarget();
+  function finishStream(stream: StreamState): void {
+    if (stream.state === 'closed') return;
+    streamLog(stream, 'info', 'stream_finished');
+    releaseStream(stream);
+    sendJson({ type: 'fin', id: stream.id });
+  }
+
+  function closeConnection(code: number, reason: string): void {
+    if (connectionClosed) return;
+    connectionClosed = true;
+    clearHandshakeTimer();
+    for (const stream of [...streams.values()]) releaseStream(stream);
     try {
       ws.close(code, reason);
     } catch {
       try { ws.close(); } catch {}
     }
+    connLog('info', 'tunnel_closed', { durationMs: Date.now() - openedAt });
+  }
+
+  function connectionError(code: string, message: string, closeCode: number): void {
+    if (connectionClosed) return;
+    connLog('warn', 'connection_error', { code, message });
+    sendJson({ type: 'error', code, message });
+    closeConnection(closeCode, code);
   }
 
   function cleanup(): void {
-    if (phase === 'closed') return;
-    phase = 'closed';
-    clearTimers();
-    releaseTarget();
-    log('info', 'tunnel_closed', { durationMs: Date.now() - openedAt });
+    if (connectionClosed) return;
+    connectionClosed = true;
+    clearHandshakeTimer();
+    for (const stream of [...streams.values()]) releaseStream(stream);
+    connLog('info', 'tunnel_closed', { durationMs: Date.now() - openedAt });
   }
 
-  function writeToTarget(bytes: Uint8Array): void {
-    if (!writer || phase !== 'open') return;
+  function writeToTarget(stream: StreamState, bytes: Uint8Array): void {
+    if (stream.state !== 'open' || !stream.writer) return;
+    if (bytes.byteLength === 0) return;
     if (queuedBytes + bytes.byteLength > limits.wsHighWaterBytes) {
-      log('warn', 'client_backpressure_limit', {
+      streamLog(stream, 'warn', 'client_backpressure_limit', {
         queuedBytes,
         incomingBytes: bytes.byteLength,
         maxQueuedBytes: limits.wsHighWaterBytes,
       });
-      // Workers WebSocket 不能 pause；超过有界队列就关闭，避免把 128 MiB isolate 内存打满。
-      sendErrorAndClose('BACKPRESSURE', 'Too much client data queued for target', 1013);
+      // 只终止这一条流，同一 WS 上的其他流不受影响。
+      streamError(stream, 'BACKPRESSURE', 'Too much client data queued for target');
       return;
     }
 
     queuedBytes += bytes.byteLength;
-    const targetWriter = writer;
-    writeChain = writeChain.then(async () => {
+    stream.queuedBytes += bytes.byteLength;
+    const targetWriter = stream.writer;
+    stream.writeChain = stream.writeChain.then(async () => {
       try {
-        if (phase === 'open') await targetWriter.write(bytes);
+        if (stream.state === 'open') await targetWriter.write(bytes);
       } catch (err) {
-        if (phase === 'open') {
-          log('warn', 'target_write_failed', { code: errorCode(err), message: errorMessage(err) });
-          sendErrorAndClose('TARGET_ERROR', 'Target connection error', 1011);
+        if (stream.state === 'open') {
+          streamLog(stream, 'warn', 'target_write_failed', {
+            code: errorCode(err),
+            message: errorMessage(err),
+          });
+          streamError(stream, 'TARGET_ERROR', 'Target connection error');
         }
       } finally {
         queuedBytes -= bytes.byteLength;
+        stream.queuedBytes -= bytes.byteLength;
       }
     });
   }
 
-  async function pumpTarget(socket: RelaySocket): Promise<void> {
+  async function pumpTarget(stream: StreamState, socket: RelaySocket): Promise<void> {
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       reader = socket.readable.getReader();
-      while (phase === 'open') {
+      while (stream.state === 'open') {
         const { done, value } = await reader.read();
-        if (phase !== 'open') break;
+        if (stream.state !== 'open') break;
         if (done) {
-          closeGracefully(1000, 'target ended');
+          finishStream(stream);
           break;
         }
         if (!value || value.byteLength === 0) continue;
-        for (let offset = 0; offset < value.byteLength && phase === 'open'; offset += limits.maxPayloadBytes) {
-          const frame = value.slice(offset, Math.min(value.byteLength, offset + limits.maxPayloadBytes));
-          ws.send(frame);
+        for (let offset = 0; offset < value.byteLength && stream.state === 'open'; offset += limits.maxPayloadBytes) {
+          const slice = value.slice(offset, Math.min(value.byteLength, offset + limits.maxPayloadBytes));
+          try {
+            ws.send(encodeDataFrame(stream.id, slice));
+          } catch (err) {
+            connLog('warn', 'ws_send_failed', { code: errorCode(err), message: errorMessage(err) });
+            connectionError('INTERNAL_ERROR', 'Internal relay error', 1011);
+            break;
+          }
         }
       }
     } catch (err) {
-      if (phase === 'open') {
-        log('warn', 'target_read_failed', { code: errorCode(err), message: errorMessage(err) });
-        sendErrorAndClose('TARGET_ERROR', 'Target connection error', 1011);
+      if (stream.state === 'open') {
+        streamLog(stream, 'warn', 'target_read_failed', {
+          code: errorCode(err),
+          message: errorMessage(err),
+        });
+        streamError(stream, 'TARGET_ERROR', 'Target connection error');
       }
     } finally {
       if (reader) {
@@ -274,30 +338,30 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     }
   }
 
-  async function openTarget(): Promise<void> {
+  async function openStream(stream: StreamState): Promise<void> {
     const deadline = Date.now() + limits.connectTimeoutMs;
     const dnsStartedAt = Date.now();
     let records: LookupRecord[];
     try {
       records = await withTimeout(
-        lookup(host ?? '', { all: true, verbatim: true }),
+        lookup(stream.host, { all: true, verbatim: true }),
         deadline - Date.now(),
       );
     } catch (err) {
-      log('warn', 'dns_lookup_failed', {
+      streamLog(stream, 'warn', 'dns_lookup_failed', {
         durationMs: Date.now() - dnsStartedAt,
         code: errorCode(err),
         message: errorMessage(err),
       });
-      if (phase === 'connecting') sendErrorAndClose('DNS_FAILED', 'Failed to resolve target host', 1008);
+      if (stream.state === 'opening') streamError(stream, 'DNS_FAILED', 'Failed to resolve target host');
       return;
     }
     const dnsMs = Date.now() - dnsStartedAt;
-    if (phase !== 'connecting') return;
+    if (stream.state !== 'opening') return;
 
     if (!Array.isArray(records) || records.length === 0) {
-      log('warn', 'dns_lookup_empty', { durationMs: dnsMs });
-      sendErrorAndClose('DNS_FAILED', 'Failed to resolve target host', 1008);
+      streamLog(stream, 'warn', 'dns_lookup_empty', { durationMs: dnsMs });
+      streamError(stream, 'DNS_FAILED', 'Failed to resolve target host');
       return;
     }
 
@@ -305,16 +369,16 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
       address: typeof record?.address === 'string' ? record.address : null,
       family: record?.family ?? null,
     }));
-    log('debug', 'dns_lookup_ok', { durationMs: dnsMs, addressCount: records.length, addresses: resolved });
+    streamLog(stream, 'debug', 'dns_lookup_ok', { durationMs: dnsMs, addressCount: records.length, addresses: resolved });
 
     if (records.length > limits.maxAddressesPerHost) {
-      log('warn', 'dns_too_many_addresses', {
+      streamLog(stream, 'warn', 'dns_too_many_addresses', {
         durationMs: dnsMs,
         addressCount: records.length,
         maxAddressesPerHost: limits.maxAddressesPerHost,
         addresses: resolved,
       });
-      sendErrorAndClose('DNS_FAILED', 'Too many DNS results for target host', 1008);
+      streamError(stream, 'DNS_FAILED', 'Too many DNS results for target host');
       return;
     }
 
@@ -322,19 +386,19 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     for (const record of records) {
       const address = record && record.address;
       if (typeof address !== 'string' || !isPublicAddress(address)) {
-        log('warn', 'private_address_rejected', {
+        streamLog(stream, 'warn', 'private_address_rejected', {
           durationMs: dnsMs,
           addressCount: records.length,
           addresses: resolved,
           blocked: resolved.filter((r) => r.address === null || !isPublicAddress(r.address)),
         });
-        sendErrorAndClose('PRIVATE_ADDRESS', 'Target resolves to a non-public address', 1008);
+        streamError(stream, 'PRIVATE_ADDRESS', 'Target resolves to a non-public address');
         return;
       }
       if (!addresses.includes(address)) addresses.push(address);
     }
     if (addresses.length === 0) {
-      sendErrorAndClose('DNS_FAILED', 'Failed to resolve target host', 1008);
+      streamError(stream, 'DNS_FAILED', 'Failed to resolve target host');
       return;
     }
 
@@ -346,7 +410,7 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     const firstAttemptBudget = Math.max(1, Math.floor(limits.connectTimeoutMs * 0.6));
 
     for (let i = 0; i < addresses.length; i += 1) {
-      if (phase !== 'connecting') return;
+      if (stream.state !== 'opening') return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const attemptTimeout = i === 0
@@ -357,10 +421,10 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
 
       let socket: RelaySocket;
       try {
-        socket = await connectWithTimeout(connectTcp, addresses[i], port as number, attemptTimeout);
+        socket = await connectWithTimeout(connectTcp, addresses[i], stream.port, attemptTimeout);
       } catch (err) {
         lastError = err as CodedError;
-        log('debug', 'connect_attempt_failed', {
+        streamLog(stream, 'debug', 'connect_attempt_failed', {
           address: addresses[i],
           attempt: attemptCount,
           attemptCount: addresses.length,
@@ -372,32 +436,32 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
         continue;
       }
 
-      if (phase !== 'connecting') {
+      if (stream.state !== 'opening') {
         closeSocketQuietly(socket);
         return;
       }
 
-      targetSocket = socket;
-      phase = 'open';
+      stream.socket = socket;
+      stream.state = 'open';
       try {
-        writer = socket.writable.getWriter();
+        stream.writer = socket.writable.getWriter();
       } catch (err) {
-        log('warn', 'target_writer_failed', { code: errorCode(err), message: errorMessage(err) });
-        sendErrorAndClose('TARGET_ERROR', 'Target connection error', 1011);
+        streamLog(stream, 'warn', 'target_writer_failed', { code: errorCode(err), message: errorMessage(err) });
+        streamError(stream, 'TARGET_ERROR', 'Target connection error');
         return;
       }
-      void pumpTarget(socket);
+      void pumpTarget(stream, socket);
 
       try {
-        ws.send(JSON.stringify({ type: 'connected' }));
+        ws.send(JSON.stringify({ type: 'opened', id: stream.id }));
       } catch (err) {
-        log('warn', 'ws_send_connected_failed', { code: errorCode(err), message: errorMessage(err) });
-        sendErrorAndClose('INTERNAL_ERROR', 'Internal relay error', 1011);
+        connLog('warn', 'ws_send_opened_failed', { code: errorCode(err), message: errorMessage(err) });
+        connectionError('INTERNAL_ERROR', 'Internal relay error', 1011);
         return;
       }
 
-      log('info', 'connect_ok', {
-        durationMs: Date.now() - openedAt,
+      streamLog(stream, 'info', 'connect_ok', {
+        durationMs: Date.now() - stream.startedAt,
         address: addresses[i],
         attempt: attemptCount,
         attemptCount: addresses.length,
@@ -405,120 +469,176 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
       return;
     }
 
-    if (phase !== 'connecting') return;
-    log('warn', 'connect_attempts_exhausted', {
+    if (stream.state !== 'opening') return;
+    streamLog(stream, 'warn', 'connect_attempts_exhausted', {
       attemptCount,
       addressCount: addresses.length,
       lastCode: lastError?.code ?? null,
       lastMessage: lastError ? lastError.message : null,
-      durationMs: Date.now() - openedAt,
+      durationMs: Date.now() - stream.startedAt,
     });
     if ((lastError && lastError.code === 'ETIMEDOUT') || Date.now() >= deadline) {
-      sendErrorAndClose('CONNECT_TIMEOUT', 'Timed out connecting to target', 1008);
+      streamError(stream, 'CONNECT_TIMEOUT', 'Timed out connecting to target');
     } else {
-      sendErrorAndClose('CONNECT_FAILED', 'Could not connect to target', 1008);
+      streamError(stream, 'CONNECT_FAILED', 'Could not connect to target');
     }
   }
 
-  function handleConnectMessage(text: string): void {
+  function handleOpen(message: Record<string, unknown>): void {
+    const id = message.id;
+    if (!isValidStreamId(id)) {
+      connectionError('INVALID_MESSAGE', 'open.id must be an integer from 1 to 4294967295', 1002);
+      return;
+    }
+    if (streams.has(id)) {
+      sendJson({ type: 'error', id, code: 'STREAM_EXISTS', message: 'Stream id is already in use' });
+      return;
+    }
+    if (streams.size >= limits.maxStreamsPerConnection) {
+      sendJson({
+        type: 'error',
+        id,
+        code: 'STREAM_LIMIT',
+        message: 'Too many active streams on this connection',
+      });
+      return;
+    }
+
+    const normalizedHost = typeof message.host === 'string' ? canonicalizeHost(message.host) : null;
+    if (!normalizedHost || !isHostAllowed(normalizedHost, config.allowedHosts)) {
+      const msg = config.allowedHosts === null
+        ? 'Host must be a valid DNS name; IP literals are not allowed'
+        : 'Host is not allowed by RELAY_ALLOWED_HOSTS';
+      connLog('warn', 'stream_open_rejected', { stream: id, code: 'HOST_NOT_ALLOWED', message: msg });
+      sendJson({ type: 'error', id, code: 'HOST_NOT_ALLOWED', message: msg });
+      return;
+    }
+    const portValue = message.port;
+    if (typeof portValue !== 'number' || !Number.isInteger(portValue) || !config.allowedPorts.has(portValue)) {
+      connLog('warn', 'stream_open_rejected', {
+        stream: id,
+        host: normalizedHost,
+        port: portValue,
+        code: 'PORT_NOT_ALLOWED',
+        message: 'Port is not allowed by RELAY_ALLOWED_PORTS',
+      });
+      sendJson({
+        type: 'error',
+        id,
+        code: 'PORT_NOT_ALLOWED',
+        message: 'Port is not allowed by RELAY_ALLOWED_PORTS',
+      });
+      return;
+    }
+
+    const stream: StreamState = {
+      id,
+      host: normalizedHost,
+      port: portValue,
+      state: 'opening',
+      socket: null,
+      writer: null,
+      writeChain: Promise.resolve(),
+      queuedBytes: 0,
+      startedAt: Date.now(),
+    };
+    // 第一条通过校验并真正开始建连的 open 之后，10s 握手超时即停止；
+    // 连接可在无流时继续等待新的 open。
+    clearHandshakeTimer();
+    streams.set(id, stream);
+    streamLog(stream, 'info', 'connect_request');
+    void openStream(stream).catch((err) => {
+      logger.error('connect_internal_error', {
+        conn: connId,
+        stream: id,
+        host: normalizedHost,
+        port: portValue,
+        code: errorCode(err),
+      });
+      streamError(stream, 'INTERNAL_ERROR', 'Internal relay error');
+    });
+  }
+
+  function handleFin(message: Record<string, unknown>): void {
+    const id = message.id;
+    if (!isValidStreamId(id)) {
+      connectionError('INVALID_MESSAGE', 'fin.id must be an integer from 1 to 4294967295', 1002);
+      return;
+    }
+    const stream = streams.get(id);
+    if (!stream) return;
+    streamLog(stream, 'info', 'stream_closed_by_client');
+    releaseStream(stream);
+  }
+
+  function handleText(text: string): void {
     let message: unknown;
     try {
       message = JSON.parse(text);
     } catch {
-      sendErrorAndClose('INVALID_JSON', 'First message must be valid JSON', 1002);
+      connectionError('INVALID_JSON', 'Control message must be valid JSON', 1002);
       return;
     }
-
-    if (
-      !message ||
-      typeof message !== 'object' ||
-      Array.isArray(message) ||
-      (message as { type?: unknown }).type !== 'connect'
-    ) {
-      sendErrorAndClose('INVALID_MESSAGE', 'First message must be {"type":"connect","host":"...","port":443}', 1002);
+    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+      connectionError('INVALID_MESSAGE', 'Control message must be a JSON object', 1002);
       return;
     }
-
-    const connectMessage = message as { host?: unknown; port?: unknown };
-    const normalizedHost = typeof connectMessage.host === 'string' ? canonicalizeHost(connectMessage.host) : null;
-    if (normalizedHost) host = normalizedHost;
-    if (Number.isInteger(connectMessage.port)) port = connectMessage.port as number;
-
-    if (!normalizedHost || !isHostAllowed(normalizedHost, config.allowedHosts)) {
-      sendErrorAndClose(
-        'HOST_NOT_ALLOWED',
-        config.allowedHosts === null
-          ? 'Host must be a valid DNS name; IP literals are not allowed'
-          : 'Host is not allowed by RELAY_ALLOWED_HOSTS',
-        1008,
-      );
+    const record = message as Record<string, unknown>;
+    if (record.type === 'open') {
+      handleOpen(record);
       return;
     }
-    if (!Number.isInteger(connectMessage.port) || !config.allowedPorts.has(connectMessage.port as number)) {
-      sendErrorAndClose('PORT_NOT_ALLOWED', 'Port is not allowed by RELAY_ALLOWED_PORTS', 1008);
+    if (record.type === 'fin') {
+      handleFin(record);
       return;
     }
+    connectionError('INVALID_MESSAGE', 'Unknown control message type', 1002);
+  }
 
-    host = normalizedHost;
-    port = connectMessage.port as number;
-    phase = 'connecting';
-    if (handshakeTimer !== null) {
-      clearTimeout(handshakeTimer);
-      handshakeTimer = null;
+  function handleBinary(bytes: Uint8Array): void {
+    const decoded = decodeDataFrame(bytes);
+    if (!decoded) {
+      connectionError('INVALID_MESSAGE', 'Binary data frame must start with a 4-byte stream id', 1002);
+      return;
     }
-    log('info', 'connect_request');
-    void openTarget().catch((err) => {
-      logger.error('connect_internal_error', {
-        conn: connId,
-        host,
-        port,
-        code: errorCode(err),
-      });
-      sendErrorAndClose('INTERNAL_ERROR', 'Internal relay error', 1011);
-    });
+    const stream = streams.get(decoded.streamId);
+    // 已结束 / 未知的 streamId：忽略在途的迟到帧，不升级为连接级错误。
+    if (!stream) return;
+    if (stream.state === 'opening') {
+      streamError(stream, 'NOT_CONNECTED', 'No data is allowed before opened');
+      return;
+    }
+    if (stream.state !== 'open') return;
+    writeToTarget(stream, decoded.payload);
   }
 
   function handleMessage(data: unknown): void {
+    if (connectionClosed) return;
     const isText = typeof data === 'string';
     let bytes: Uint8Array | null = null;
-
     if (isText) {
       bytes = textEncoder.encode(data as string);
     } else {
       bytes = toBytes(data);
     }
     if (!bytes) {
-      sendErrorAndClose('INVALID_MESSAGE', 'Unsupported WebSocket message type', 1002);
+      connectionError('INVALID_MESSAGE', 'Unsupported WebSocket message type', 1002);
       return;
     }
-    if (bytes.byteLength > limits.maxPayloadBytes) {
-      log('warn', 'message_too_large', {
+    const messageLimit = limits.maxPayloadBytes + (isText ? 0 : STREAM_HEADER_BYTES);
+    if (bytes.byteLength > messageLimit) {
+      connLog('warn', 'message_too_large', {
         bytes: bytes.byteLength,
         maxPayloadBytes: limits.maxPayloadBytes,
       });
-      closeGracefully(1009, 'Message too big');
+      closeConnection(1009, 'Message too big');
       return;
     }
-
-    if (phase === 'awaiting_connect') {
-      if (!isText) {
-        sendErrorAndClose('INVALID_MESSAGE', 'First message must be a JSON text frame', 1002);
-        return;
-      }
-      handleConnectMessage(data as string);
+    if (isText) {
+      handleText(data as string);
       return;
     }
-    if (phase === 'connecting') {
-      sendErrorAndClose('NOT_CONNECTED', 'No messages are allowed before connected', 1002);
-      return;
-    }
-    if (phase === 'open') {
-      if (isText) {
-        sendErrorAndClose('UNEXPECTED_TEXT', 'Only binary frames are allowed after connected', 1002);
-        return;
-      }
-      writeToTarget(bytes);
-    }
+    handleBinary(bytes);
   }
 
   ws.addEventListener('message', (event) => {
@@ -527,13 +647,13 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
   ws.addEventListener('close', () => cleanup());
   ws.addEventListener('error', (event) => {
     const e = event as { error?: { name?: string }; message?: string } | undefined;
-    log('warn', 'ws_error', { code: e?.error?.name ?? e?.message ?? 'ERROR' });
+    connLog('warn', 'ws_error', { code: e?.error?.name ?? e?.message ?? 'ERROR' });
   });
 
-  log('info', 'tunnel_opened');
+  connLog('info', 'tunnel_opened');
   handshakeTimer = setTimeout(() => {
-    if (phase === 'awaiting_connect') {
-      sendErrorAndClose('HANDSHAKE_TIMEOUT', 'No connect message received', 1008);
+    if (!connectionClosed && streams.size === 0) {
+      connectionError('HANDSHAKE_TIMEOUT', 'No open message received', 1008);
     }
   }, Math.max(1, limits.handshakeTimeoutMs));
 }

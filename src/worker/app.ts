@@ -1,12 +1,20 @@
 import { loadConfig } from '../config.js';
-import type { RelayLimits } from '../config.js';
+import type { RelayConfig, RelayLimits } from '../config.js';
 import type { AppLogger, LogLevel } from '../logger.js';
 import { isColamsExemptPath } from '../path-policy.js';
 import { colamsMatches, isAuthorizedHeader } from './auth.js';
 import { docsResponse } from './docs.js';
 import { createWorkerLogger } from './logger.js';
+import { listRegionIds, loadRegionRoutingConfig, resolveRegion } from './regions.js';
+import type { RegionRoutingConfig } from './regions.js';
 import { startTunnel } from './tunnel.js';
 import type { ConnectTcpFn, LookupFn, RelayWebSocket } from './tunnel.js';
+
+const MIGOO_IP_REGION_URL = 'https://us.migoo.ai/beeai/api/v1/auth/ip-region';
+
+export interface RegionBindingFetcher {
+  fetch(request: Request): Promise<Response>;
+}
 
 export interface RelayWorkerEnv {
   RELAY_COLAMS?: string;
@@ -16,7 +24,11 @@ export interface RelayWorkerEnv {
   RELAY_MAX_CONNS?: string;
   LOG_LEVEL?: string;
   RELAY_DOCS_ENABLED?: string;
-  [key: string]: string | undefined;
+  RELAY_DEBUG_ENABLED?: string;
+  RELAY_REGION_PARAM?: string;
+  RELAY_REGION_ROUTES?: string;
+  /** 其余 key 里包含 Service Binding（区域路由的目标 Worker）。 */
+  [key: string]: unknown;
 }
 
 export interface RelayWorkerPair {
@@ -32,6 +44,8 @@ export interface WorkerDeps {
   makeUpgradeResponse?: (client: RelayWebSocket) => Response;
   loggerFactory?: (level: LogLevel) => AppLogger;
   limits?: Partial<RelayLimits>;
+  /** 仅供测试替换 /debug/egress/migoo 的上游 fetch。 */
+  egressFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -48,20 +62,53 @@ function defaultUpgradeResponse(client: RelayWebSocket): Response {
   } as unknown as ResponseInit);
 }
 
+function isRegionBindingFetcher(value: unknown): value is RegionBindingFetcher {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as RegionBindingFetcher).fetch === 'function'
+  );
+}
+
+async function debugEgressMigoo(
+  egressFetch: (input: string, init?: RequestInit) => Promise<Response>,
+): Promise<Response> {
+  try {
+    const upstream = await egressFetch(MIGOO_IP_REGION_URL, { method: 'POST' });
+    const text = await upstream.text();
+    return new Response(text, {
+      status: upstream.status,
+      headers: {
+        'content-type': upstream.headers.get('content-type') ?? 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    });
+  } catch (err) {
+    return jsonResponse(502, {
+      error: 'debug_egress_failed',
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export function createWorkerApp(deps: WorkerDeps) {
   const loggerFactory = deps.loggerFactory ?? createWorkerLogger;
   const upgradeResponse = deps.makeUpgradeResponse ?? defaultUpgradeResponse;
+  const egressFetch = deps.egressFetch ?? fetch;
 
   return {
     async fetch(request: Request, env: RelayWorkerEnv): Promise<Response> {
-      let config;
+      let config: RelayConfig;
+      let regionConfig: RegionRoutingConfig;
       try {
         config = loadConfig(env as Record<string, string | undefined>);
+        regionConfig = loadRegionRoutingConfig(env);
       } catch (err) {
         return jsonResponse(500, { error: 'config_error', message: (err as Error).message });
       }
 
-      const pathname = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const pathname = url.pathname;
 
       // 与 Node 版一致：除 /healthz 与文档/静态资源路径外，先过 X-Relay-Colams。
       if (!isColamsExemptPath(pathname)) {
@@ -71,12 +118,52 @@ export function createWorkerApp(deps: WorkerDeps) {
         }
       }
 
+      // 区域路由只在请求带上 ?<param>= 时才生效；缺省本地处理（当前 Worker）。
+      // 注意：region 决定的是 Service Binding 目标，不能仅改执行环境；只有被绑定
+      // 的区域 Worker 才配置了 placement。
+      const regionDecision = resolveRegion(url, regionConfig);
+      if (regionDecision.kind === 'unknown') {
+        return jsonResponse(400, {
+          error: 'unknown_region',
+          region: regionDecision.region,
+          available: listRegionIds(regionConfig),
+        });
+      }
+      if (regionDecision.kind === 'region') {
+        const binding = env[regionDecision.binding];
+        if (!isRegionBindingFetcher(binding)) {
+          return jsonResponse(500, {
+            error: 'region_binding_missing',
+            region: regionDecision.region,
+          });
+        }
+        const logger = loggerFactory(config.logLevel);
+        logger.info('region_route', { region: regionDecision.region });
+        try {
+          // 原样转发升级请求：保留 Upgrade 头、鉴权头、CF 上下文与原始 URL。
+          return await binding.fetch(request);
+        } catch (err) {
+          logger.error('region_forward_failed', {
+            region: regionDecision.region,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          return jsonResponse(502, {
+            error: 'region_forward_failed',
+            region: regionDecision.region,
+          });
+        }
+      }
+
       if (pathname === '/healthz') {
         return jsonResponse(200, { ok: true });
       }
 
       const docs = docsResponse(pathname, config);
       if (docs) return docs;
+
+      if (config.debugEnabled && pathname === '/debug/egress/migoo') {
+        return debugEgressMigoo(egressFetch);
+      }
 
       if (pathname === '/tunnel') {
         const upgrade = (request.headers.get('upgrade') ?? '').toLowerCase() === 'websocket';

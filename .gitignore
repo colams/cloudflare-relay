@@ -4,6 +4,7 @@ coverage/
 *.tsbuildinfo
 *.log
 .DS_Store
+.workbuddy/
 .wrangler/
 dist-worker/
 .dev.vars

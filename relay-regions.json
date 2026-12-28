@@ -1,0 +1,7 @@
+{
+  "param": "region",
+  "regions": {
+    "us": { "placement": { "region": "aws:us-east-1" } },
+    "sg": { "placement": { "region": "aws:ap-southeast-1" } }
+  }
+}

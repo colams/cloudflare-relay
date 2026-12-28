@@ -7,3 +7,7 @@ RELAY_COLAMS=change-me
 # RELAY_MAX_CONNS=256
 # LOG_LEVEL=info
 # RELAY_DOCS_ENABLED=true
+# RELAY_DEBUG_ENABLED=false
+#
+# ?region= 的 Service Binding 路由来自 relay-regions.json（npm run worker:config 生成的
+# .wrangler/worker-configs/*.json），不要在 .dev.vars 里手工配 RELAY_REGION_*。

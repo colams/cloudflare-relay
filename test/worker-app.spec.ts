@@ -154,3 +154,215 @@ describe('Worker app 路由与门禁', () => {
     expect(JSON.stringify(body)).not.toContain(COLAMS);
   });
 });
+
+describe('Worker app 区域路由', () => {
+  test('?region=us 转发到对应 binding；缺省仍本地处理', async () => {
+    const seen: Request[] = [];
+    const { app, getPair } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: {
+        fetch: async (req: Request) => {
+          seen.push(req);
+          return new Response('from-us', { status: 200 });
+        },
+      },
+    });
+
+    let res = await app.fetch(request('/healthz?region=us'), env);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('from-us');
+    expect(seen).toHaveLength(1);
+    expect(new URL(seen[0].url).searchParams.get('region')).toBe('us');
+
+    res = await app.fetch(request('/healthz'), env);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(seen).toHaveLength(1);
+    expect(getPair()).toBeNull();
+  });
+
+  test('未知 region 返回 400，带可用区域且不暴露 binding 名', async () => {
+    const { app } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: { fetch: async () => new Response('from-us') },
+    });
+    const res = await app.fetch(request('/healthz?region=nope'), env);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe('unknown_region');
+    expect(body.region).toBe('nope');
+    expect(body.available).toEqual(['us']);
+    expect(JSON.stringify(body)).not.toContain('RELAY_REGION_US');
+  });
+
+  test('colams 门禁先于 region 路由；非法入参不会触发转发', async () => {
+    let called = 0;
+    const { app } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: {
+        fetch: async () => {
+          called += 1;
+          return new Response('from-us');
+        },
+      },
+    });
+    const res = await app.fetch(request('/tunnel?region=us', { Upgrade: 'websocket' }), env);
+    expect(res.status).toBe(403);
+    expect(called).toBe(0);
+  });
+
+  test('routes 指向的 binding 不存在 → 500，不静默回退本地', async () => {
+    const { app } = makeApp();
+    const env = makeEnv({ RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }) });
+    const res = await app.fetch(request('/healthz?region=us'), env);
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('region_binding_missing');
+  });
+
+  test('binding.fetch 抛错 → 502', async () => {
+    const { app } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: {
+        fetch: async () => {
+          throw new Error('binding down');
+        },
+      },
+    });
+    const res = await app.fetch(request('/healthz?region=us'), env);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe('region_forward_failed');
+  });
+
+  test('RELAY_REGION_ROUTES 非法 → 500 config_error', async () => {
+    const { app } = makeApp();
+    const res = await app.fetch(request('/healthz'), makeEnv({ RELAY_REGION_ROUTES: 'not-json' }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe('config_error');
+  });
+
+  test('RELAY_REGION_PARAM 可改入参名', async () => {
+    let called = 0;
+    const { app } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_PARAM: 'area',
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: {
+        fetch: async () => {
+          called += 1;
+          return new Response('from-us');
+        },
+      },
+    });
+    expect((await app.fetch(request('/healthz?area=us'), env)).status).toBe(200);
+    expect(called).toBe(1);
+    expect((await app.fetch(request('/healthz?region=us'), env)).status).toBe(200); // 不是配置的入参名 → 本地
+    expect(called).toBe(1);
+  });
+
+  test('绑定返回的 101 Response 与 Upgrade 头原样透传', async () => {
+    let seenUpgrade: string | null = null;
+    const fake101 = { status: 101 } as unknown as Response;
+    const { app } = makeApp();
+    const env = makeEnv({
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: {
+        fetch: async (req: Request) => {
+          seenUpgrade = req.headers.get('upgrade');
+          return fake101;
+        },
+      },
+    });
+    const res = await app.fetch(
+      request('/tunnel?region=us', { ...upgradeHeaders() }),
+      env,
+    );
+    expect(res).toBe(fake101);
+    expect(seenUpgrade).toBe('websocket');
+  });
+});
+
+describe('Worker app /debug/egress/migoo', () => {
+  test('默认关闭：带 colams 也返回 404，且不请求上游', async () => {
+    let called = 0;
+    const { app } = makeApp({
+      egressFetch: async () => {
+        called += 1;
+        return new Response('{}');
+      },
+    });
+    const res = await app.fetch(
+      request('/debug/egress/migoo', { 'X-Relay-Colams': COLAMS }),
+      makeEnv(),
+    );
+    expect(res.status).toBe(404);
+    expect(called).toBe(0);
+  });
+
+  test('开启后 POST us.migoo.ai/ip-region 并透传 status 与 body', async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const upstreamBody = JSON.stringify({ code: 0, message: 'success', results: { region: 'US', cid: 'SG' } });
+    const { app } = makeApp({
+      egressFetch: async (url, init) => {
+        calls.push({ url, method: init?.method });
+        return new Response(upstreamBody, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const res = await app.fetch(
+      request('/debug/egress/migoo', { 'X-Relay-Colams': COLAMS }),
+      makeEnv({ RELAY_DEBUG_ENABLED: 'true' }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(upstreamBody);
+    expect(calls).toEqual([
+      { url: 'https://us.migoo.ai/beeai/api/v1/auth/ip-region', method: 'POST' },
+    ]);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  test('仍需 colams；上游抛错返回 502', async () => {
+    const { app } = makeApp({
+      egressFetch: async () => {
+        throw new Error('upstream down');
+      },
+    });
+    const env = makeEnv({ RELAY_DEBUG_ENABLED: 'true' });
+
+    let res = await app.fetch(request('/debug/egress/migoo'), env);
+    expect(res.status).toBe(403);
+
+    res = await app.fetch(
+      request('/debug/egress/migoo', { 'X-Relay-Colams': COLAMS }),
+      env,
+    );
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe('debug_egress_failed');
+  });
+
+  test('带 ?region=us 时先走区域转发，不在 Gateway 本地请求 Migoo', async () => {
+    let debugCalls = 0;
+    const { app } = makeApp({
+      egressFetch: async () => {
+        debugCalls += 1;
+        return new Response('{}');
+      },
+    });
+    const env = makeEnv({
+      RELAY_DEBUG_ENABLED: 'true',
+      RELAY_REGION_ROUTES: JSON.stringify({ us: 'RELAY_REGION_US' }),
+      RELAY_REGION_US: { fetch: async () => new Response('from-region') },
+    });
+    const res = await app.fetch(
+      request('/debug/egress/migoo?region=us', { 'X-Relay-Colams': COLAMS }),
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('from-region');
+    expect(debugCalls).toBe(0);
+  });
+});

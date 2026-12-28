@@ -42,6 +42,7 @@ function makeConfig(overrides: Partial<RelayConfig> = {}): RelayConfig {
     maxConns: 20,
     logLevel: 'silent',
     docsEnabled: true,
+    debugEnabled: false,
     ...overrides,
   };
 }

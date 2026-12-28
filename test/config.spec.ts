@@ -18,6 +18,7 @@ test('loadConfig: 读取必需变量，端口列表与并发数有默认值', ()
   assert.equal(config.maxConns, 256);
   assert.equal(config.logLevel, 'info');
   assert.equal(config.docsEnabled, true);
+  assert.equal(config.debugEnabled, false);
 });
 
 test('loadConfig: 环境变量覆盖与边界输入', () => {
@@ -30,6 +31,7 @@ test('loadConfig: 环境变量覆盖与边界输入', () => {
     RELAY_MAX_CONNS: '7',
     LOG_LEVEL: 'DEBUG',
     RELAY_DOCS_ENABLED: 'false',
+    RELAY_DEBUG_ENABLED: 'true',
   });
   assert.equal(config.port, 9999);
   assert.equal(config.token, TOKEN);
@@ -38,6 +40,7 @@ test('loadConfig: 环境变量覆盖与边界输入', () => {
   assert.equal(config.maxConns, 7);
   assert.equal(config.logLevel, 'debug');
   assert.equal(config.docsEnabled, false);
+  assert.equal(config.debugEnabled, true);
 });
 
 test('loadConfig: 只设置 RELAY_COLAMS 即可启动；未设 RELAY_ALLOWED_HOSTS 时允许所有合法域名', () => {
@@ -65,6 +68,7 @@ test('loadConfig: 缺省可选变量与非法配置时抛错', () => {
   assert.throws(() => loadConfig({ RELAY_TOKEN: TOKEN, RELAY_ALLOWED_HOSTS: 'qq.com', RELAY_MAX_CONNS: '0' }), /RELAY_MAX_CONNS/);
   assert.throws(() => loadConfig({ RELAY_TOKEN: TOKEN, RELAY_ALLOWED_HOSTS: 'qq.com', LOG_LEVEL: 'verbose' }), /LOG_LEVEL/);
   assert.throws(() => loadConfig({ RELAY_TOKEN: TOKEN, RELAY_ALLOWED_HOSTS: 'qq.com', RELAY_DOCS_ENABLED: 'sometimes' }), /RELAY_DOCS_ENABLED/);
+  assert.throws(() => loadConfig({ RELAY_TOKEN: TOKEN, RELAY_ALLOWED_HOSTS: 'qq.com', RELAY_DEBUG_ENABLED: 'sometimes' }), /RELAY_DEBUG_ENABLED/);
 });
 
 test('parsePortList: 只接受逗号分隔的 1–65535 整数', () => {

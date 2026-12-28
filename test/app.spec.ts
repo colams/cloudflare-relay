@@ -19,6 +19,7 @@ const config: RelayConfig = {
   maxConns: 20,
   logLevel: 'silent',
   docsEnabled: true,
+  debugEnabled: false,
 };
 
 describe('NestJS relay HTTP + Swagger/Knife4j', () => {
