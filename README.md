@@ -24,7 +24,7 @@ relay/
   src/host-policy.ts          主机名规范化与后缀白名单
   src/ip.ts                   公网 IP 判断（IPv4 + IPv6 + IPv4-mapped）
   src/logger.ts               一行一条 JSON 日志
-  test/*.spec.ts              Vitest：5 个文件、42 项测试
+  test/*.spec.ts              Vitest：5 个文件、44 项测试
   Dockerfile                  多阶段构建
 ~~~
 
@@ -45,7 +45,7 @@ curl -sS http://127.0.0.1:8000/api-json | jq '.info.title'
 开发时可用 `npm run start:dev`。只有 `RELAY_COLAMS` 是建议设置的；不设 `RELAY_TOKEN` 时只靠 `X-Relay-Colams` 门禁。
 
 ~~~bash
-npm test               # 42 项，5 个文件，不需要外网
+npm test               # 44 项，5 个文件，不需要外网
 npm run typecheck      # tsc --noEmit（src + test）
 ~~~
 
@@ -120,7 +120,7 @@ qq.com,gtimg.com,gtimg.cn,qlogo.cn,weixin.qq.com,weixin.com,wechat.com,qpic.cn,t
 | `INVALID_MESSAGE` | 首帧不是 `{"type":"connect","host":...,"port":...}`，或首帧是二进制帧 | 1002 |
 | `HOST_NOT_ALLOWED` | host 非法（IP 字面量 / 格式不合法），或设置了 `RELAY_ALLOWED_HOSTS` 清单且 host 不在其中 | 1008 |
 | `PORT_NOT_ALLOWED` | 端口不在 `RELAY_ALLOWED_PORTS` 内 | 1008 |
-| `DNS_FAILED` | DNS 失败、超时、无结果或结果过多（> 16 条） | 1008 |
+| `DNS_FAILED` | DNS 失败、超时或无结果（结果超过上限时按 IPv4 优先截断，不会因此报错） | 1008 |
 | `PRIVATE_ADDRESS` | DNS 的任一解析结果不是公网地址 | 1008 |
 | `CONNECT_TIMEOUT` | 目标 TCP 连接在 10s 总预算内未成功 | 1008 |
 | `CONNECT_FAILED` | 目标 TCP 连接失败（非超时） | 1008 |
@@ -141,7 +141,7 @@ qq.com,gtimg.com,gtimg.cn,qlogo.cn,weixin.qq.com,weixin.com,wechat.com,qpic.cn,t
 | `dns_lookup_ok` | debug | `addresses:[{address,family}]`, `addressCount`, `durationMs` | DNS 解析成功，记录完整结果 |
 | `dns_lookup_failed` | warn | `code`, `message`, `durationMs` | DNS 抛错 / 超时（如 `ENOTFOUND`、`ETIMEDOUT`） |
 | `dns_lookup_empty` | warn | `durationMs` | 解析结果为空 |
-| `dns_too_many_addresses` | warn | `addresses`, `addressCount`, `maxAddressesPerHost` | 结果超过上限 |
+| `dns_too_many_addresses` | warn | `addresses`, `addressCount`, `uniqueAddressCount`, `maxAddressesPerHost`, `selected` | 结果超过上限；已校验全部结果为公网，按 IPv4 优先截断到上限 |
 | `private_address_rejected` | warn | `addresses`（完整解析结果）, `blocked`（被判非公网的项）, `addressCount`, `durationMs` | 触发 `PRIVATE_ADDRESS`；`addresses` 里就是 relay 实际拿到的 IP |
 | `connect_attempt_failed` | debug | `address`, `attempt`, `attemptCount`, `timeoutMs`, `durationMs`, `code`, `message` | 单个地址连接失败 |
 | `connect_attempts_exhausted` | warn | `attemptCount`, `addressCount`, `lastCode`, `lastMessage`, `durationMs` | 所有地址都试完，随后发 `CONNECT_TIMEOUT` / `CONNECT_FAILED` |
@@ -159,7 +159,7 @@ qq.com,gtimg.com,gtimg.cn,qlogo.cn,weixin.qq.com,weixin.com,wechat.com,qpic.cn,t
 | 下发 client 背压 | `ws.bufferedAmount >= 1 MiB` 时 pause 目标 socket；降至 <= 256 KiB 时 resume |
 | client → 目标背压 | `socket.write()` 返回 false 时 `ws.pause()`，等 `drain` 后 `ws.resume()` |
 | 心跳 | 每 25s 发 WS ping；一个周期内没 pong 就 terminate（客户端 ws 默认自动 pong） |
-| DNS 结果数上限 | 16 |
+| DNS 结果尝试上限 | 16（结果超限时先校验全部结果为公网，再按 IPv4 优先截断，不报 `DNS_FAILED`） |
 | 最大并发 | `RELAY_MAX_CONNS`（默认 256） |
 
 SSRF 关键点：先对**所有** DNS 结果做 `isPublicAddress`；任一不通过就整单拒绝；随后用已校验的 **IP**（不再 hostname）调用 `net.connect`，避免二次解析。host 规范化用 `domainToASCII`，并先拒绝 `/ : ? @` 等 URL 分隔字符与 IP 字面量。
