@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'vitest';
+import { isIP } from 'node:net';
 
 import { LIMITS } from '../src/shared/config.js';
 import type { RelayConfig, RelayLimits } from '../src/shared/config.js';
@@ -245,7 +246,7 @@ describe('Worker tunnel 统一多路复用协议', () => {
     expect(rejected?.stream).toBe(7);
   });
 
-  test('DNS 结果超过上限时按 IPv4 优先截断，不返回 DNS_FAILED', async () => {
+  test('DNS 结果超过上限时按 IPv4/IPv6 交替保留并截断，不返回 DNS_FAILED', async () => {
     const records: LookupRecord[] = [
       ...Array.from({ length: 9 }, (_, i) => ({ address: '93.184.216.' + (i + 1), family: 4 })),
       ...Array.from({ length: 9 }, (_, i) => ({
@@ -264,10 +265,43 @@ describe('Worker tunnel 统一多路复用协议', () => {
     const err = await awaitFrame(h, (m) => m.type === 'error' && m.id === 1);
     expect(err.code).toBe('CONNECT_FAILED');
     expect(h.connects).toHaveLength(LIMITS.maxAddressesPerHost);
-    expect(h.connects.slice(0, 9).map((c) => c.address)).toEqual(
-      records.slice(0, 9).map((r) => r.address),
+    const called = h.connects.map((c) => c.address);
+    expect(new Set(called).size).toBe(LIMITS.maxAddressesPerHost);
+    expect(called.filter((address) => isIP(address) === 4)).toEqual(
+      records.slice(0, 8).map((r) => r.address),
     );
-    expect(h.connects[9].address).toBe(records[9].address);
+    expect(called.filter((address) => isIP(address) === 6)).toEqual(
+      records.slice(9, 17).map((r) => r.address),
+    );
+  });
+
+  test('Happy Eyeballs：IPv6 通道先连上时不等待 IPv4 通道超时', async () => {
+    const records: LookupRecord[] = [
+      { address: '93.184.216.10', family: 4 },
+      { address: '93.184.216.11', family: 4 },
+      { address: '2606:2800:220:1:248:1893:25c8:0001', family: 6 },
+      { address: '2606:2800:220:1:248:1893:25c8:0002', family: 6 },
+    ];
+    const v6Socket = new FakeRelaySocket();
+    const v6Ready = new Promise<FakeRelaySocket>((resolve) => {
+      setTimeout(() => resolve(v6Socket), 20);
+    });
+    const h = newTest({
+      lookup: async () => records,
+      // IPv4 通道始终挂起，模拟从机房到 IPv4 地址黑洞（既不成功也不立即拒绝）。
+      connectTcp: (address) => (isIP(address) === 6 ? v6Ready : new Promise<never>(() => {})),
+      limits: { connectTimeoutMs: 2000, handshakeTimeoutMs: 1000 },
+    });
+    const started = Date.now();
+    h.ws.emitMessage(JSON.stringify(openMessage(1)));
+    await awaitFrame(h, (m) => m.type === 'opened' && m.id === 1);
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(600);
+    expect(h.connects.some((c) => c.address === records[2].address)).toBe(true);
+    // 确认流使用的是 IPv6 通道返回的 socket。
+    h.ws.emitMessage(dataFrame(1, [9, 8, 7]));
+    await waitFor(() => v6Socket.received.length === 1);
+    expect(Array.from(v6Socket.received[0])).toEqual([9, 8, 7]);
   });
 
   test('超过上限的 DNS 结果中只要含私网地址仍整单拒绝', async () => {
