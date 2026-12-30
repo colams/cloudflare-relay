@@ -305,17 +305,6 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
     }));
     log('debug', 'dns_lookup_ok', { durationMs: dnsMs, addressCount: records.length, addresses: resolved });
 
-    if (records.length > limits.maxAddressesPerHost) {
-      log('warn', 'dns_too_many_addresses', {
-        durationMs: dnsMs,
-        addressCount: records.length,
-        maxAddressesPerHost: limits.maxAddressesPerHost,
-        addresses: resolved,
-      });
-      sendErrorAndClose('DNS_FAILED', 'Too many DNS results for target host', 1008);
-      return;
-    }
-
     const addresses: string[] = [];
     for (const record of records) {
       const address = record && record.address;
@@ -338,6 +327,20 @@ export function startTunnel(ws: RelayWebSocket, options: TunnelOptions): void {
 
     // 优先 IPv4，IPv6 作为后备。
     addresses.sort((a, b) => (isIP(a) === 4 ? 0 : 1) - (isIP(b) === 4 ? 0 : 1));
+    // CDN 常同时返回大量 A + AAAA（例如 9 个 IPv4 + 9 个 IPv6 = 18 条）。
+    // 此时上面已经校验全部解析结果都是公网地址，不应因为记录多就判 DNS 失败：
+    // 优先保留 IPv4 并截断到上限，只限制实际连接尝试次数。
+    if (addresses.length > limits.maxAddressesPerHost) {
+      log('warn', 'dns_too_many_addresses', {
+        durationMs: dnsMs,
+        addressCount: records.length,
+        uniqueAddressCount: addresses.length,
+        maxAddressesPerHost: limits.maxAddressesPerHost,
+        addresses: resolved,
+        selected: addresses.slice(0, limits.maxAddressesPerHost),
+      });
+      addresses.length = limits.maxAddressesPerHost;
+    }
 
     let lastError: CodedError | null = null;
     let attemptCount = 0;
