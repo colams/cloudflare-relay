@@ -245,6 +245,49 @@ describe('Worker tunnel 统一多路复用协议', () => {
     expect(rejected?.stream).toBe(7);
   });
 
+  test('DNS 结果超过上限时按 IPv4 优先截断，不返回 DNS_FAILED', async () => {
+    const records: LookupRecord[] = [
+      ...Array.from({ length: 9 }, (_, i) => ({ address: '93.184.216.' + (i + 1), family: 4 })),
+      ...Array.from({ length: 9 }, (_, i) => ({
+        address: '2606:2800:220:1:248:1893:25c8:' + (i + 1).toString(16).padStart(4, '0'),
+        family: 6,
+      })),
+    ];
+    const h = newTest({
+      lookup: async () => records,
+      connectTcp: async () => {
+        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+      },
+    });
+    h.ws.emitMessage(JSON.stringify(openMessage(1)));
+
+    const err = await awaitFrame(h, (m) => m.type === 'error' && m.id === 1);
+    expect(err.code).toBe('CONNECT_FAILED');
+    expect(h.connects).toHaveLength(LIMITS.maxAddressesPerHost);
+    expect(h.connects.slice(0, 9).map((c) => c.address)).toEqual(
+      records.slice(0, 9).map((r) => r.address),
+    );
+    expect(h.connects[9].address).toBe(records[9].address);
+  });
+
+  test('超过上限的 DNS 结果中只要含私网地址仍整单拒绝', async () => {
+    const records: LookupRecord[] = [
+      ...Array.from({ length: 17 }, (_, i) => ({ address: '93.184.216.' + (i + 1), family: 4 })),
+      { address: '127.0.0.1', family: 4 },
+    ];
+    const h = newTest({
+      lookup: async () => records,
+      connectTcp: async () => {
+        throw new Error('connect should not be called');
+      },
+    });
+    h.ws.emitMessage(JSON.stringify(openMessage(1)));
+
+    const err = await awaitFrame(h, (m) => m.type === 'error' && m.id === 1);
+    expect(err.code).toBe('PRIVATE_ADDRESS');
+    expect(h.connects).toHaveLength(0);
+  });
+
   test('连接级协议错误：非法 JSON、未知 type、旧 connect 帧、非法 id、过短二进制帧、streamId=0', async () => {
     let h = newTest();
     let err: any;

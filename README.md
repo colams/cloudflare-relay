@@ -212,7 +212,7 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 | --- | --- |
 | `HOST_NOT_ALLOWED` | host 非法，或不在 `RELAY_ALLOWED_HOSTS` 内 |
 | `PORT_NOT_ALLOWED` | 端口不在 `RELAY_ALLOWED_PORTS` 内 |
-| `DNS_FAILED` | DNS 失败、超时、空结果或结果过多（>16 条） |
+| `DNS_FAILED` | DNS 失败、超时或空结果（结果超过上限时按 IPv4 优先截断，不会因此报错） |
 | `PRIVATE_ADDRESS` | 任一 DNS 结果为非公网地址，整条流拒绝 |
 | `CONNECT_TIMEOUT` | 该流的目标 TCP 连接超出 15s 预算 |
 | `CONNECT_FAILED` | 该流的目标 TCP 连接失败（非超时） |
@@ -243,7 +243,7 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 | `dns_lookup_ok` | debug | `addresses:[{address,family}]`, `addressCount`, `durationMs` | DNS 解析成功，记录完整结果 |
 | `dns_lookup_failed` | warn | `code`, `message`, `durationMs` | DNS 抛错 / 超时（如 `ENOTFOUND`、`ETIMEDOUT`） |
 | `dns_lookup_empty` | warn | `durationMs` | 解析结果为空 |
-| `dns_too_many_addresses` | warn | `addresses`, `addressCount`, `maxAddressesPerHost` | 结果超过上限 |
+| `dns_too_many_addresses` | warn | `addresses`, `addressCount`, `uniqueAddressCount`, `maxAddressesPerHost`, `selected` | 结果超过上限；已校验全部结果为公网，按 IPv4 优先截断到上限 |
 | `private_address_rejected` | warn | `addresses`（完整解析结果）, `blocked`，`addressCount`, `durationMs` | 触发 `PRIVATE_ADDRESS`；`addresses` 里就是 relay 实际拿到的 IP |
 | `connect_attempt_failed` | debug | `address`, `attempt`, `attemptCount`, `timeoutMs`, `durationMs`, `code`, `message` | 单个地址连接失败 |
 | `connect_attempts_exhausted` | warn | `attemptCount`, `addressCount`, `lastCode`, `lastMessage`, `durationMs` | 所有地址都试完，随后发 `CONNECT_TIMEOUT` / `CONNECT_FAILED` |
@@ -261,7 +261,7 @@ curl -sS -H "X-Relay-Colams: $RELAY_COLAMS" \
 | 最大单个 payload / 文本控制帧 | 32 KiB；target→client 的 payload 也按 32 KiB 切片 |
 | 每条连接活动流上限 | 64（`opening` + `open`） |
 | client → 目标待写队列（整条连接共享） | 1 MiB（`wsHighWaterBytes`）；超出只对触发的流发 `BACKPRESSURE` 并结束该流 |
-| DNS 结果数上限 | 16 |
+| DNS 结果尝试上限 | 16（结果超限时先校验全部结果为公网，再按 IPv4 优先截断，不报 `DNS_FAILED`） |
 | 心跳 | Workers 版无 `ws.ping/pong`，不定义应用层心跳；断线后重连并重新 `open` |
 
 SSRF 关键点：先对**所有** DNS 结果做 `isPublicAddress`；任一不通过就整条流拒绝；随后用已校验的 **IP**（不再 hostname）调用连接，避免二次解析。host 规范化用 `domainToASCII`，并先拒绝 `/ : ? @` 等 URL 分隔字符与 IP 字面量。
